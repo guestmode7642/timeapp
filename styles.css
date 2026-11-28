@@ -1512,3 +1512,53 @@ html, body {
 .breakdown-card.clickable:hover {
     transform: translateY(-2px);
 }
+/* Multi-line description inputs & rendered text */
+textarea.form-input {
+    resize: vertical;
+    min-height: 3.6rem;
+    line-height: 1.45;
+}
+
+.desc-multiline,
+.checklist-item-desc,
+#modalCatDesc {
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+/* Search Input Clear Button */
+.search-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.search-input-wrap .form-input {
+    padding-right: 2.2rem;
+}
+
+.search-clear-btn {
+    position: absolute;
+    right: 0.45rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(30, 36, 56, 0.9);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.search-clear-btn:hover {
+    background: rgba(190, 18, 60, 0.75);
+    color: #ffffff;
+    border-color: #fb7185;
+}

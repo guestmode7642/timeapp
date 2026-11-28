@@ -277,7 +277,7 @@ function renderCategorySelectAndList() {
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
                     <h4 style="font-size:0.88rem; font-weight:800; color:#fff;">${cat.name}</h4>
-                    ${cat.description ? `<p style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.15rem; word-break:break-word;">${cat.description}</p>` : ''}
+                ${cat.description ? `<p class="desc-multiline" style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.15rem;">${cat.description}</p>` : ''}
                     ${subPillsHtml}
                 </div>
             </div>
@@ -334,7 +334,7 @@ function renderCategorySelectAndList() {
                 </span>
                 <span class="font-mono" style="font-size:0.76rem; color:var(--text-secondary);">${formatHours(catLoggedHours)} / ${formatHours(totalBudget)}</span>
             </div>
-            ${cat.description ? `<p style="font-size:0.75rem; color:var(--text-secondary); word-break:break-word;">${cat.description}</p>` : ''}
+                ${cat.description ? `<p class="desc-multiline" style="font-size:0.75rem; color:var(--text-secondary);">${cat.description}</p>` : ''}
             <div class="progress-track">
                 <div class="progress-fill" style="width: ${pct}%; background-color: ${cat.color}"></div>
             </div>
@@ -442,6 +442,7 @@ function renderTasksTable() {
 
         const taskTitle = t.title || t.note || '-';
         const taskDesc = (t.title && t.note) ? t.note : '';
+        const isActionTaskLog = Boolean(t.sourceTaskId) || taskTitle.startsWith('[Completed Task] ');
 
         // Desktop Row
         const tr = document.createElement('tr');
@@ -457,9 +458,14 @@ function renderTasksTable() {
             <td>${timeDisplay}</td>
             <td>
                 <div style="font-weight:700; color:#fff;">${taskTitle}</div>
-                ${taskDesc ? `<div style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
+                ${taskDesc ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
             </td>
-            <td class="text-right"><button onclick="deleteTask('${t.id}')" class="btn-icon-delete">✕</button></td>
+            <td class="text-right">
+                <div class="btn-row" style="justify-content:flex-end; flex-wrap:nowrap;">
+                    ${isActionTaskLog ? `<button onclick="revertActionTaskLog('${t.id}')" class="btn btn-secondary btn-sm" title="Revert back to Action Tasks">↩ Revert</button>` : ''}
+                    <button onclick="deleteTask('${t.id}')" class="btn-icon-delete" title="Delete log">✕</button>
+                </div>
+            </td>
         `;
         tbody.appendChild(tr);
 
@@ -479,9 +485,12 @@ function renderTasksTable() {
             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; padding-top:0.4rem; border-top:1px solid var(--border-subtle);">
                 <div style="min-width:0;">
                     <div style="font-weight:700; color:#fff;">📝 ${taskTitle}</div>
-                    ${taskDesc ? `<div style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
+                    ${taskDesc ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
                 </div>
-                <button onclick="deleteTask('${t.id}')" class="btn-icon-delete">Delete ✕</button>
+                <div class="btn-row" style="flex-shrink:0;">
+                    ${isActionTaskLog ? `<button onclick="revertActionTaskLog('${t.id}')" class="btn btn-secondary btn-sm">↩ Revert</button>` : ''}
+                    <button onclick="deleteTask('${t.id}')" class="btn-icon-delete">Delete ✕</button>
+                </div>
             </div>
         `;
         mobileList.appendChild(card);
@@ -744,7 +753,7 @@ function renderTaskQueueList() {
                         <span>${displayTitle}</span>
                         ${badgeHtml}
                     </div>
-                    ${displayDesc ? `<p style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.2rem;">${displayDesc}</p>` : ''}
+                    ${displayDesc ? `<p class="desc-multiline" style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.2rem;">${displayDesc}</p>` : ''}
                     <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.25rem;">
                         Due: <strong class="font-mono" style="color:#fff;">${formattedDeadline}</strong> • <span>${cat.name} ➔ ${subObj.name}</span>
                     </div>
@@ -1297,7 +1306,7 @@ function renderBlockDraftChecklist() {
         div.innerHTML = `
             <div style="min-width:0;">
                 <div style="font-weight:700; color:#fff; font-size:0.8rem;">${idx + 1}. ${item.title}</div>
-                ${item.description ? `<div style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
+                ${item.description ? `<div class="desc-multiline" style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
             </div>
             <div class="btn-row">
                 <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>

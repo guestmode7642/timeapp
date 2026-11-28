@@ -9,7 +9,7 @@
     <meta name="apple-mobile-web-app-title" content="Time Ledger">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=0">
-    <link rel="stylesheet" href="styles.css?v=0">
+    <link rel="stylesheet" href="styles.css?v=1">
 </head>
 <body>
 
@@ -144,15 +144,13 @@
                                 </div>
                             </div>
 
-                            <div class="form-grid-2">
-                                <div>
-                                    <label class="form-label" for="logTitle">Task Title</label>
-                                    <input type="text" id="logTitle" placeholder="e.g. Deep Work / Workout" required class="form-input">
-                                </div>
-                                <div>
-                                    <label class="form-label" for="logNote">Task Description (Optional)</label>
-                                    <input type="text" id="logNote" placeholder="Details or notes..." class="form-input">
-                                </div>
+                            <div>
+                                <label class="form-label" for="logTitle">Task Title</label>
+                                <input type="text" id="logTitle" placeholder="e.g. Deep Work / Workout" required class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="logNote">Task Description (Optional)</label>
+                                <textarea id="logNote" rows="2" placeholder="Details or notes..." class="form-input"></textarea>
                             </div>
                             <!-- Optional Split / Efficiency Toggle with Sliders -->
                             <div class="split-container">
@@ -275,10 +273,10 @@
                             <label class="form-label" for="queueTaskTitle">Task Title</label>
                             <input type="text" id="queueTaskTitle" placeholder="Short task title..." required class="form-input">
                         </div>
-                        <div>
-                            <label class="form-label" for="queueTaskText">Task Description</label>
-                            <input type="text" id="queueTaskText" placeholder="Additional details or steps..." class="form-input">
-                        </div>
+                    <div>
+                        <label class="form-label" for="queueTaskText">Task Description</label>
+                        <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
+                    </div>
                         <div>
                             <label class="form-label" for="queueTaskCategory">Category</label>
                             <select id="queueTaskCategory" onchange="handleQueueCategoryChange()" class="form-select">
@@ -312,8 +310,9 @@
 
                 <!-- Filter & Search Bar Controls -->
                 <div class="form-grid-4">
-                    <div>
-                        <input type="text" id="taskSearchInput" oninput="renderTaskQueueList()" placeholder="🔍 Search pending tasks by title or description..." class="form-input">
+                    <div class="search-input-wrap">
+                        <input type="text" id="taskSearchInput" oninput="renderTaskQueueList(); toggleSearchClearBtn(this)" placeholder="🔍 Search pending tasks by title or description..." class="form-input">
+                        <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('taskSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
                     </div>
                     <div>
                         <select id="taskFilterCategory" onchange="handleTaskFilterCategoryChange()" class="form-select">
@@ -383,7 +382,7 @@
                         </div>
                         <div>
                             <label class="form-label" for="catDesc">Category Description (Optional)</label>
-                            <input type="text" id="catDesc" placeholder="What activities belong in this category..." class="form-input">
+                            <textarea id="catDesc" rows="2" placeholder="What activities belong in this category..." class="form-input"></textarea>
                         </div>
                         <div>
                             <label class="form-label" for="catColorHex">Color Theme</label>
@@ -552,7 +551,7 @@
                                     </div>
                                     <div>
                                         <label class="form-label" for="chkItemDesc">Description (Optional)</label>
-                                        <input type="text" id="chkItemDesc" placeholder="Any extra details..." class="form-input">
+                                        <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
                                     </div>
                                     <div class="btn-row" style="justify-content:flex-end;">
                                         <button type="button" onclick="closeChecklistEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
@@ -576,8 +575,9 @@
                         <div class="panel-header">
                             <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
                         </div>
-                        <div>
-                            <input type="text" id="templateSearchInput" oninput="renderTemplatesList()" placeholder="🔍 Search templates by name or activity..." class="form-input">
+                        <div class="search-input-wrap">
+                            <input type="text" id="templateSearchInput" oninput="renderTemplatesList(); toggleSearchClearBtn(this)" placeholder="🔍 Search templates by name or activity..." class="form-input">
+                            <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('templateSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
                         </div>
                         <div id="templateListContainer" class="template-scroll-box stack-md">
                             <!-- Populated dynamically -->
@@ -693,7 +693,7 @@
 
     <!-- Modular Offline Scripts -->
     <script src="state.js?v=0"></script>
-    <script src="render.js?v=0"></script>
-    <script src="handlers.js?v=0"></script>
+    <script src="render.js?v=1"></script>
+    <script src="handlers.js?v=1"></script>
 </body>
 </html>

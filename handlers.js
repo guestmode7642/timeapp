@@ -472,6 +472,7 @@ function completeQueueTaskDirectly(id) {
     const completionLogId = 'log_' + Date.now();
     appData.tasks.push({
         id: completionLogId,
+        sourceTaskId: task.id,
         categoryId: task.categoryId,
         subcategoryId: subId,
         from: localTimestamp,
@@ -590,26 +591,85 @@ function handleTaskSubmit(e) {
 }
 
 function deleteTask(id) {
-    if (!confirm('Are you sure you want to delete this logged task?')) {
+    if (!confirm('Are you sure you want to delete this log permanently?')) {
         return;
-    }
-    const taskLog = appData.tasks.find(t => t.id === id);
-    const logHeader = (taskLog && (taskLog.title || taskLog.note)) || '';
-    if (logHeader.startsWith('[Completed Task] ')) {
-        const originalTitle = logHeader.replace('[Completed Task] ', '');
-        if (!appData.tasksQueue) appData.tasksQueue = [];
-        const queuedTask = appData.tasksQueue.find(t => (t.title === originalTitle || t.text === originalTitle) && t.completed);
-        if (queuedTask) {
-            queuedTask.completed = false;
-            queuedTask.completedAt = null;
-        }
     }
 
     appData.tasks = appData.tasks.filter(t => t.id !== id);
-    
+
     // Reset #logFromTime so renderApp() automatically grabs the latest remaining log's end time
     document.getElementById('logFromTime').value = '';
     saveData();
+}
+
+function revertActionTaskLog(id) {
+    const taskLog = appData.tasks.find(t => t.id === id);
+    if (!taskLog) return;
+
+    if (!confirm('Revert this completed task back to your Action Tasks list?')) {
+        return;
+    }
+
+    const logHeader = taskLog.title || taskLog.note || '';
+    const originalTitle = logHeader.replace(/^\[Completed Task\]\s*/, '');
+
+    if (!appData.tasksQueue) appData.tasksQueue = [];
+
+    let queuedTask = taskLog.sourceTaskId
+        ? appData.tasksQueue.find(t => t.id === taskLog.sourceTaskId)
+        : null;
+
+    if (!queuedTask) {
+        queuedTask = appData.tasksQueue.find(
+            t => (t.title === originalTitle || t.text === originalTitle) && t.completed
+        );
+    }
+
+    if (queuedTask) {
+        queuedTask.completed = false;
+        queuedTask.completedAt = null;
+    } else if (originalTitle) {
+        const fallbackCatId = taskLog.categoryId
+            || (taskLog.splits && taskLog.splits[0] ? taskLog.splits[0].categoryId : '')
+            || (appData.categories[0] ? appData.categories[0].id : '');
+        const fallbackSubId = taskLog.subcategoryId
+            || (taskLog.splits && taskLog.splits[0] ? taskLog.splits[0].subcategoryId : 'sub_general');
+
+        appData.tasksQueue.push({
+            id: taskLog.sourceTaskId || ('tq_' + Date.now()),
+            title: originalTitle,
+            description: taskLog.title ? (taskLog.note || '') : '',
+            text: originalTitle,
+            categoryId: fallbackCatId,
+            subcategoryId: fallbackSubId,
+            deadline: calculateDeadlineDate('day'),
+            createdAt: new Date().toISOString(),
+            completed: false,
+            completedAt: null
+        });
+    }
+
+    appData.tasks = appData.tasks.filter(t => t.id !== id);
+    document.getElementById('logFromTime').value = '';
+    saveData();
+}
+
+// --- Search Input Clear Helpers ---
+function toggleSearchClearBtn(inputEl) {
+    if (!inputEl) return;
+    const btn = inputEl.parentElement && inputEl.parentElement.querySelector('.search-clear-btn');
+    if (btn) {
+        btn.classList.toggle('hidden', !inputEl.value);
+    }
+}
+
+function clearSearchInput(inputId) {
+    const inputEl = document.getElementById(inputId);
+    if (!inputEl) return;
+    inputEl.value = '';
+    toggleSearchClearBtn(inputEl);
+    inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+    inputEl.focus();
 }
 
 function clearLogs() {

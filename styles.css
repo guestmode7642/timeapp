@@ -1239,11 +1239,6 @@ textarea.form-input {
     min-width: 0;
 }
 
-.breakdown-chart-hint {
-    font-size: 0.78rem;
-    color: var(--text-muted);
-    font-weight: 600;
-}
 
 .breakdown-hours {
     font-size: 0.86rem;
@@ -1842,22 +1837,29 @@ textarea.form-input {
 /* 2. Prevent Subcategory Name & Hours from Overlapping */
 .breakdown-top {
     display: flex;
-    align-items: flex-start;
+    align-items: baseline;
     justify-content: space-between;
-    gap: 0.75rem;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.75rem;
     font-size: 0.94rem;
     font-weight: 700;
 }
 
 .breakdown-name-group {
     display: flex;
-    align-items: flex-start;
-    gap: 0.55rem;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
     color: #ffffff;
-    flex: 1;
     min-width: 0;
-    word-break: break-word;
     line-height: 1.35;
+}
+
+.breakdown-chart-hint {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    font-weight: 600;
+    white-space: nowrap;
 }
 
 .breakdown-name-group .color-dot {

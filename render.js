@@ -430,7 +430,9 @@ function renderTasksTable() {
         const taskTitle = t.title || t.note || '-';
         const taskDesc = (t.title && t.note) ? t.note : '';
         const isActionTaskLog = Boolean(t.sourceTaskId) || taskTitle.startsWith('[Completed Task] ');
-
+        const displayTitleHtml = taskTitle.startsWith('[Completed Task] ')
+            ? `<span class="split-badge" style="margin-right:0.4rem;">Task</span>${taskTitle.replace(/^\[Completed Task\]\s*/, '')}`
+            : taskTitle;
         // Desktop Row
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -444,7 +446,7 @@ function renderTasksTable() {
             <td class="font-mono log-duration">${durationDisplay}</td>
             <td>${timeDisplay}</td>
             <td>
-                <div class="log-title-text">${taskTitle}</div>
+                <div class="log-title-text">${displayTitleHtml}</div>
                 ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
             </td>
             <td class="text-right">
@@ -471,7 +473,7 @@ function renderTasksTable() {
             <div>${timeDisplay}</div>
             <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.75rem; padding-top:0.55rem; border-top:1px solid var(--border-subtle);">
                 <div style="min-width:0;">
-                    <div class="log-title-text">📝 ${taskTitle}</div>
+                    <div class="log-title-text">📝 ${displayTitleHtml}</div>
                     ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
                 </div>
                 <div class="btn-row" style="flex-shrink:0;">
@@ -1436,7 +1438,9 @@ let activeModalPieMode = 'logged'; // 'logged' | 'planned'
 
 const SUB_PIE_PALETTE = [
     '#22d3ee', '#a855f7', '#10b981', '#f59e0b',
-    '#f43f5e', '#3b82f6', '#ec4899', '#84cc16'
+    '#f43f5e', '#3b82f6', '#ec4899', '#84cc16',
+    '#14b8a6', '#f97316', '#8b5cf6', '#eab308',
+    '#06b6d4', '#fb7185'
 ];
 
 function openCategoryBreakdownModal(catId) {

@@ -1091,13 +1091,6 @@ textarea.form-input {
     background: var(--bg-input);
 }
 
-.history-table {
-    width: 100%;
-    border-collapse: collapse;
-    text-align: left;
-    font-size: 0.9rem;
-    display: none;
-}
 
 @media (min-width: 720px) {
     .history-table {
@@ -1237,14 +1230,6 @@ textarea.form-input {
     transform: translateY(-2px);
 }
 
-.breakdown-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-    font-size: 0.96rem;
-    font-weight: 700;
-}
 
 .breakdown-name-group {
     display: flex;
@@ -1751,33 +1736,7 @@ textarea.form-input {
     padding: 1rem;
 }
 
-.modal-card {
-    width: 100%;
-    max-width: 860px;
-    max-height: 90vh;
-    overflow-y: auto;
-    background: var(--bg-panel);
-    border: 1px solid var(--border-default);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
-    border-radius: var(--radius-lg);
-    padding: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.2rem;
-}
 
-.modal-Variable-grid {
-    display: grid;
-    grid-template-columns: 1fr;
-    gap: 1.2rem;
-}
-
-@media (min-width: 768px) {
-    .modal-Variable-grid {
-        grid-template-columns: 1fr 1.25fr;
-        align-items: start;
-    }
-}
 
 .pie-chart-wrap {
     position: relative;
@@ -1799,12 +1758,6 @@ textarea.form-input {
     pointer-events: none;
 }
 
-.pie-legend-grid {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 0.55rem;
-}
 
 .pie-legend-item {
     display: flex;
@@ -1861,4 +1814,83 @@ textarea.form-input {
     background: rgba(190, 18, 60, 0.8);
     color: #ffffff;
     border-color: #fb7185;
+}
+
+/* 1. Wider Modal + Prevent Left Column from Crushing Right Column */
+.modal-card {
+    max-width: 980px;
+}
+
+@media (min-width: 768px) {
+    .modal-Variable-grid {
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+        align-items: start;
+    }
+}
+
+.modal-Variable-grid > * {
+    min-width: 0;
+}
+
+.pie-legend-grid {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+
+/* 2. Prevent Subcategory Name & Hours from Overlapping */
+.breakdown-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.94rem;
+    font-weight: 700;
+}
+
+.breakdown-name-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    color: #ffffff;
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+    line-height: 1.35;
+}
+
+.breakdown-name-group .color-dot {
+    margin-top: 0.3rem;
+}
+
+.breakdown-hours {
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    font-weight: 700;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+/* 3. Give Task Title & Description Full Remaining Width in Logged History */
+.history-table thead {
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+.history-table th:nth-child(1),
+.history-table td:nth-child(1),
+.history-table th:nth-child(2),
+.history-table td:nth-child(2),
+.history-table th:nth-child(3),
+.history-table td:nth-child(3),
+.history-table th:nth-child(5),
+.history-table td:nth-child(5) {
+    width: 1%;
+    white-space: nowrap;
+}
+
+.history-table th:nth-child(4),
+.history-table td:nth-child(4) {
+    width: 100%;
+    min-width: 260px;
 }

@@ -3,34 +3,36 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#0b0e18">
+    <meta name="theme-color" content="#090d18">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Time Ledger">
- <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⏳</text></svg>">   <title>Time Ledger</title>
-    <link rel="manifest" href="/manifest.json?v=0">
-    <link rel="stylesheet" href="styles.css?v=1">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⏳</text></svg>">
+    <title>Time Ledger</title>
+    <link rel="manifest" href="/manifest.json?v=2">
+    <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
 
     <!-- Top Navigation / Header -->
     <header class="app-header">
         <div class="header-inner">
-            <div class="brand-group">
-                <div class="brand-icon">⏳</div>
-                <div>
-                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+            <div class="header-top-row">
+                <div class="brand-group">
+                    <div class="brand-icon">⏳</div>
+                    <div class="brand-text">
                         <h1 class="brand-title">Time Ledger</h1>
-                        <button type="button" id="cloudSyncBadge" onclick="pullFromCloud(true)"
-                            style="background:rgba(15,23,42,0.85); border:1px solid rgba(148,163,184,0.3); color:#94a3b8; font-size:0.68rem; font-weight:700; padding:0.15rem 0.5rem; border-radius:999px; cursor:pointer;">
-                            ☁️ Local
-                        </button>
-                        <button type="button" id="userAccountBtn" onclick="handleAccountButtonClick()"
-                            style="background:rgba(49,46,129,0.6); border:1px solid rgba(129,140,248,0.45); color:#c7d2fe; font-size:0.68rem; font-weight:700; padding:0.15rem 0.55rem; border-radius:999px; cursor:pointer;">
-                            👤 Login
-                        </button>
+                        <p class="brand-sub" id="headerTenureSub">Configure tenure to track hours.</p>
                     </div>
-                    <p class="brand-sub" id="headerTenureSub">Configure tenure to track hours.</p>
+                </div>
+
+                <div class="header-actions">
+                    <button type="button" id="cloudSyncBadge" onclick="pullFromCloud(true)" class="header-pill-btn">
+                        ☁️ Local
+                    </button>
+                    <button type="button" id="userAccountBtn" onclick="handleAccountButtonClick()" class="header-pill-btn account-pill">
+                        👤 Login
+                    </button>
                 </div>
             </div>
 
@@ -48,22 +50,7 @@
         <!-- ================= TAB 1: DASHBOARD ================= -->
         <section id="tab-dashboard" class="tab-section">
 
-            <!-- Today's Mapped Schedule Timetable Banner -->
-            <div id="todayBanner" class="panel banner-panel">
-                <div class="banner-header">
-                    <div>
-                        <span class="eyebrow-pill">📅 Today's Planned Schedule</span>
-                        <h2 class="banner-title" id="todayTemplateName">No template mapped for today</h2>
-                    </div>
-                    <div class="date-chip" id="todayDateStr"></div>
-                </div>
-
-                <div id="todayTimetableList" class="timetable-grid">
-                    <!-- Populated dynamically -->
-                </div>
-            </div>
-
-            <!-- Top 4 Square Metric Blocks -->
+            <!-- Top 4 KPI Metric Blocks -->
             <div class="metric-grid">
                 <div class="metric-card metric-sky">
                     <div class="metric-top">
@@ -102,10 +89,25 @@
                 </div>
             </div>
 
-            <!-- Main Dashboard Grid: Left (Logger + History) & Right (Category Breakdown) -->
+            <!-- Today's Mapped Schedule Timetable Banner -->
+            <div id="todayBanner" class="panel banner-panel">
+                <div class="banner-header">
+                    <div>
+                        <span class="eyebrow-pill">📅 Today's Planned Schedule</span>
+                        <h2 class="banner-title" id="todayTemplateName">No template mapped for today</h2>
+                    </div>
+                    <div class="date-chip" id="todayDateStr"></div>
+                </div>
+
+                <div id="todayTimetableList" class="timetable-grid">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+
+            <!-- Main Dashboard Grid: Left (Logger + History) & Right (Sticky Category Breakdown) -->
             <div class="dashboard-grid">
 
-                <!-- Left 2 Columns -->
+                <!-- Left Column -->
                 <div class="stack-lg">
                     <!-- Task Logging Form -->
                     <div class="panel spotlight-panel" id="logSection">
@@ -148,10 +150,12 @@
                                 <label class="form-label" for="logTitle">Task Title</label>
                                 <input type="text" id="logTitle" placeholder="e.g. Deep Work / Workout" required class="form-input">
                             </div>
+
                             <div>
                                 <label class="form-label" for="logNote">Task Description (Optional)</label>
                                 <textarea id="logNote" rows="2" placeholder="Details or notes..." class="form-input"></textarea>
                             </div>
+
                             <!-- Optional Split / Efficiency Toggle with Sliders -->
                             <div class="split-container">
                                 <div class="split-header">
@@ -194,7 +198,7 @@
                         <div class="panel-header">
                             <div>
                                 <h3 class="panel-title">📜 Logged History</h3>
-                                <p class="panel-sub">Showing latest entries — scroll inside the box to view older logs.</p>
+                                <p class="panel-sub">Latest entries first — scroll inside to inspect older logs.</p>
                             </div>
                             <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
                         </div>
@@ -223,13 +227,13 @@
                     </div>
                 </div>
 
-                <!-- Right 1 Column: Category Breakdown -->
-                <div class="stack-lg">
+                <!-- Right Column: Sticky Category Breakdown -->
+                <div class="stack-lg sticky-sidebar">
                     <div class="panel">
                         <div class="panel-header">
                             <div>
                                 <h3 class="panel-title">📊 Category Breakdown</h3>
-                                <p class="panel-sub">Logged hours vs. mapped schedule budgets.</p>
+                                <p class="panel-sub">Click any card to view subcategory distribution.</p>
                             </div>
                         </div>
                         <div id="categoryBreakdownList" class="stack-sm">
@@ -244,12 +248,12 @@
         <!-- ================= TAB 2: ACTION TASKS & DEADLINES ================= -->
         <section id="tab-tasks" class="tab-section hidden">
 
-            <!-- Today's Template Checklist Panel (Grouped by Category Colour) -->
+            <!-- Today's Template Checklist Panel -->
             <div class="panel" id="todayChecklistPanel">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">✅ Today's Template Checklist</h3>
-                        <p class="panel-sub" id="checklistTemplateSub">Routine checks grouped by category from today's active template.</p>
+                        <p class="panel-sub" id="checklistTemplateSub">Routine checks grouped by schedule block from today's active template.</p>
                     </div>
                     <span class="counter-pill" id="checklistProgressCount">0 / 0 Done</span>
                 </div>
@@ -258,6 +262,7 @@
                 </div>
             </div>
 
+            <!-- Action Tasks Queue Panel -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
@@ -273,10 +278,6 @@
                             <label class="form-label" for="queueTaskTitle">Task Title</label>
                             <input type="text" id="queueTaskTitle" placeholder="Short task title..." required class="form-input">
                         </div>
-                    <div>
-                        <label class="form-label" for="queueTaskText">Task Description</label>
-                        <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
-                    </div>
                         <div>
                             <label class="form-label" for="queueTaskCategory">Category</label>
                             <select id="queueTaskCategory" onchange="handleQueueCategoryChange()" class="form-select">
@@ -289,6 +290,9 @@
                                 <!-- Populated dynamically -->
                             </select>
                         </div>
+                    </div>
+
+                    <div class="form-grid-2">
                         <div>
                             <label class="form-label" for="queueTaskHorizon">Time Horizon</label>
                             <select id="queueTaskHorizon" class="form-select">
@@ -299,10 +303,16 @@
                             </select>
                         </div>
                         <div>
-                            <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline</label>
+                            <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline (Optional)</label>
                             <input type="datetime-local" id="queueTaskCustomDeadline" class="form-input">
                         </div>
                     </div>
+
+                    <div>
+                        <label class="form-label" for="queueTaskText">Task Description (Optional)</label>
+                        <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
+                    </div>
+
                     <div class="form-actions">
                         <button type="submit" class="btn btn-primary">+ Add Action Task</button>
                     </div>
@@ -311,7 +321,7 @@
                 <!-- Filter & Search Bar Controls -->
                 <div class="form-grid-4">
                     <div class="search-input-wrap">
-                        <input type="text" id="taskSearchInput" oninput="renderTaskQueueList(); toggleSearchClearBtn(this)" placeholder="🔍 Search pending tasks by title or description..." class="form-input">
+                        <input type="text" id="taskSearchInput" oninput="renderTaskQueueList(); toggleSearchClearBtn(this)" placeholder="🔍 Search pending tasks..." class="form-input">
                         <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('taskSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
                     </div>
                     <div>
@@ -326,7 +336,7 @@
                     </div>
                     <div>
                         <select id="taskFilterTimeline" onchange="renderTaskQueueList()" class="form-select">
-                            <option value="all">⏳ All Timelines (Deadlines)</option>
+                            <option value="all">⏳ All Timelines</option>
                             <option value="day">🔥 Due Within 24h (Today)</option>
                             <option value="week">📌 Due Within a Week</option>
                             <option value="month">⏳ Due Within a Month</option>
@@ -343,13 +353,13 @@
 
         <!-- ================= TAB 3: TENURE & CATEGORIES SETUP ================= -->
         <section id="tab-setup" class="tab-section hidden">
-            <div class="form-grid-2">
+            <div class="setup-grid">
                 <!-- Tenure Setup Card -->
                 <div class="panel">
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">1. Define Tenure Period</h3>
-                            <p class="panel-sub">Set master start and end boundaries.</p>
+                            <p class="panel-sub">Set master start and end boundaries for your time pool.</p>
                         </div>
                     </div>
                     <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
@@ -372,34 +382,37 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">2. Manage Categories</h3>
-                            <p class="panel-sub">Create custom life buckets with colour themes.</p>
+                            <p class="panel-sub">Create life buckets with colour themes and subcategories.</p>
                         </div>
                     </div>
                     <form id="categoryForm" onsubmit="handleCategorySubmit(event)" class="stack-md">
-                        <div>
-                            <label class="form-label" for="catName">Category Name</label>
-                            <input type="text" id="catName" placeholder="e.g. Sleep, Work, Exercise" required class="form-input">
+                        <div class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="catName">Category Name</label>
+                                <input type="text" id="catName" placeholder="e.g. Sleep, Work, Exercise" required class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="catColorHex">Color Theme</label>
+                                <div class="color-picker-row">
+                                    <input type="color" id="catColor" value="#9333ea" onchange="syncCatColorText(this.value)" class="color-swatch-input">
+                                    <input type="text" id="catColorHex" value="#9333ea" placeholder="#9333ea" oninput="syncCatColorPicker(this.value)" class="form-input font-mono">
+                                </div>
+                            </div>
                         </div>
+
                         <div>
                             <label class="form-label" for="catDesc">Category Description (Optional)</label>
                             <textarea id="catDesc" rows="2" placeholder="What activities belong in this category..." class="form-input"></textarea>
                         </div>
-                        <div>
-                            <label class="form-label" for="catColorHex">Color Theme</label>
-                            <div class="color-picker-row">
-                                <input type="color" id="catColor" value="#9333ea" onchange="syncCatColorText(this.value)" class="color-swatch-input">
-                                <input type="text" id="catColorHex" value="#9333ea" placeholder="#9333ea" oninput="syncCatColorPicker(this.value)" class="form-input font-mono">
-                            </div>
-                        </div>
 
                         <!-- Repeatable Subcategory Builder -->
                         <div class="sub-panel stack-sm">
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
                                 <span class="form-label" style="margin-bottom:0;">🗂️ Subcategories (Auto-includes General)</span>
                                 <button type="button" onclick="openSubcategoryEntryBox()" class="btn btn-secondary btn-sm">+ Add Subcategory</button>
                             </div>
 
-                            <div id="catSubcategoryEntryBox" class="stack-sm hidden" style="padding-top:0.5rem; border-top:1px solid var(--border-subtle);">
+                            <div id="catSubcategoryEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
                                 <div>
                                     <label class="form-label" for="subCatNameInput">Subcategory Name</label>
                                     <input type="text" id="subCatNameInput" placeholder="e.g. Exercise, Lunch, Upskilling" class="form-input">
@@ -427,7 +440,7 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">Configured Categories</h3>
-                        <p class="panel-sub">Budgets automatically calculate from your schedule templates.</p>
+                        <p class="panel-sub">Budgets automatically calculate from your mapped schedule templates.</p>
                     </div>
                 </div>
                 <div id="categoryListContainer" class="cards-grid-3">
@@ -438,13 +451,18 @@
 
         <!-- ================= TAB 4: SCHEDULE TEMPLATES & CALENDAR MAPPER ================= -->
         <section id="tab-templates" class="tab-section hidden">
-            <div class="dashboard-grid">
 
-                <!-- Left 1 Column: Template & Block Builders -->
+            <!-- Top Row: Balanced 2-Column Builders -->
+            <div class="schedules-builder-grid">
+
+                <!-- Left Column: Create Template + Saved Templates List -->
                 <div class="stack-lg">
                     <div class="panel">
                         <div class="panel-header">
-                            <h3 class="panel-title">1. Create Schedule Template</h3>
+                            <div>
+                                <h3 class="panel-title">1. Create Schedule Template</h3>
+                                <p class="panel-sub">Define reusable day profiles like Workday or Weekend.</p>
+                            </div>
                         </div>
                         <form id="templateForm" onsubmit="handleTemplateSubmit(event)" class="stack-md">
                             <div>
@@ -466,114 +484,10 @@
 
                     <div class="panel">
                         <div class="panel-header">
-                            <h3 class="panel-title">2. Add Hourly Block To Template</h3>
-                        </div>
-                        <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
                             <div>
-                                <label class="form-label" for="blockTemplateSelect">Select Target Template</label>
-                                <select id="blockTemplateSelect" required class="form-select">
-                                    <!-- Populated dynamically -->
-                                </select>
+                                <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
+                                <p class="panel-sub">Search, duplicate, or edit your configured day templates.</p>
                             </div>
-                            <div class="form-grid-2">
-                                <div>
-                                    <label class="form-label" for="blockStartTime">Start Time</label>
-                                    <input type="time" id="blockStartTime" required class="form-input">
-                                </div>
-                                <div>
-                                    <label class="form-label" for="blockEndTime">End Time</label>
-                                    <input type="time" id="blockEndTime" required class="form-input">
-                                </div>
-                            </div>
-                            <div class="form-grid-2">
-                                <div>
-                                    <label class="form-label" for="blockCategorySelect">Primary Category</label>
-                                    <select id="blockCategorySelect" required class="form-select">
-                                        <!-- Populated dynamically -->
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="form-label" for="blockSubcategorySelect">Primary Subcategory</label>
-                                    <select id="blockSubcategorySelect" class="form-select">
-                                        <!-- Populated dynamically -->
-                                    </select>
-                                </div>
-                            </div>
-                            <div>
-                                <label class="form-label" for="blockLabel">Activity Label / Description</label>
-                                <input type="text" id="blockLabel" placeholder="e.g. Office Hours / Morning Routine" required class="form-input">
-                            </div>
-
-                            <!-- Optional Template Block Split (Carve out Lunch / Subcategories) -->
-                            <div class="split-container">
-                                <div class="split-header">
-                                    <label class="checkbox-label" for="enableBlockSplitToggle">
-                                        <input type="checkbox" id="enableBlockSplitToggle" onchange="toggleBlockSplitSection(this)" class="form-checkbox">
-                                        <span>Split block across categories / subcategories?</span>
-                                    </label>
-                                    <span class="split-hint">Allocate exact hrs/mins or %</span>
-                                </div>
-
-                                <div id="blockSplitSection" class="split-body hidden">
-                                    <div class="split-count-bar">
-                                        <span class="form-label-inline">Number of Splits:</span>
-                                        <select id="blockSplitCountSelect" onchange="rebuildBlockSplitRows()" class="form-select-sm">
-                                            <option value="1">2 Categories</option>
-                                            <option value="2">3 Categories</option>
-                                            <option value="3">4 Categories</option>
-                                            <option value="4">5 Categories</option>
-                                        </select>
-                                    </div>
-
-                                    <div id="dynamicBlockSplitRows" class="stack-sm">
-                                        <!-- Populated dynamically -->
-                                    </div>
-
-                                    <div class="split-footer">
-                                        <span>Unassigned / Buffer Remainder:</span>
-                                        <span id="blockBufferRemainderLabel" class="remainder-val warning">100%</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <!-- Repeatable Checklist Builder for this Category Block -->
-                            <div class="sub-panel stack-sm">
-                                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
-                                    <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items (Optional)</span>
-                                    <button type="button" id="toggleChecklistInputBtn" onclick="openChecklistEntryBox()" class="btn btn-secondary btn-sm">+ Add Checklist</button>
-                                </div>
-
-                                <!-- Input Box for Adding / Editing a Single Checklist Entry -->
-                                <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.5rem; border-top:1px solid var(--border-subtle);">
-                                    <div>
-                                        <label class="form-label" for="chkItemTitle">Checklist Title</label>
-                                        <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Pack laptop" class="form-input">
-                                    </div>
-                                    <div>
-                                        <label class="form-label" for="chkItemDesc">Description (Optional)</label>
-                                        <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
-                                    </div>
-                                    <div class="btn-row" style="justify-content:flex-end;">
-                                        <button type="button" onclick="closeChecklistEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
-                                        <button type="button" id="saveChkItemBtn" onclick="saveDraftChecklistItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
-                                    </div>
-                                </div>
-
-                                <!-- Draft Checklist Items Added to This Block -->
-                                <div id="blockDraftChecklistContainer" class="stack-sm">
-                                    <!-- Populated dynamically -->
-                                </div>
-                            </div>
-
-                            <div class="form-actions">
-                                <button type="submit" class="btn btn-primary">+ Add Schedule Block</button>
-                            </div>
-                        </form>
-                    </div>
-
-                        <div class="panel">
-                        <div class="panel-header">
-                            <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
                         </div>
                         <div class="search-input-wrap">
                             <input type="text" id="templateSearchInput" oninput="renderTemplatesList(); toggleSearchClearBtn(this)" placeholder="🔍 Search templates by name or activity..." class="form-input">
@@ -585,41 +499,153 @@
                     </div>
                 </div>
 
-                <!-- Right 2 Columns: Calendar Day Mapper -->
-                <div class="stack-lg">
-                    <div class="panel">
-                        <div class="panel-header">
+                <!-- Right Column: Roomy Hourly Block Builder -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3 class="panel-title">2. Add Hourly Block To Template</h3>
+                            <p class="panel-sub">Assign time windows, optional category splits, and routine checklists.</p>
+                        </div>
+                    </div>
+                    <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
+                        <div>
+                            <label class="form-label" for="blockTemplateSelect">Select Target Template</label>
+                            <select id="blockTemplateSelect" required class="form-select">
+                                <!-- Populated dynamically -->
+                            </select>
+                        </div>
+
+                        <div class="form-grid-2">
                             <div>
-                                <h3 class="panel-title">3. Calendar Day Mapper</h3>
-                                <p class="panel-sub">Click dates to select, then assign a template below.</p>
+                                <label class="form-label" for="blockStartTime">Start Time</label>
+                                <input type="time" id="blockStartTime" required class="form-input">
                             </div>
-                            <div class="btn-row">
-                                <button onclick="selectAllDays()" class="btn btn-secondary">Select All</button>
-                                <button onclick="clearDaySelection()" class="btn btn-secondary">Clear</button>
+                            <div>
+                                <label class="form-label" for="blockEndTime">End Time</label>
+                                <input type="time" id="blockEndTime" required class="form-input">
                             </div>
                         </div>
 
-                        <div id="assignmentBar" class="assignment-bar">
-                            <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
-                            <div class="btn-row" id="assignButtonsContainer">
+                        <div class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="blockCategorySelect">Primary Category</label>
+                                <select id="blockCategorySelect" required class="form-select">
+                                    <!-- Populated dynamically -->
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label" for="blockSubcategorySelect">Primary Subcategory</label>
+                                <select id="blockSubcategorySelect" class="form-select">
+                                    <!-- Populated dynamically -->
+                                </select>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="form-label" for="blockLabel">Activity Label / Description</label>
+                            <input type="text" id="blockLabel" placeholder="e.g. Office Hours / Morning Routine" required class="form-input">
+                        </div>
+
+                        <!-- Optional Template Block Split -->
+                        <div class="split-container">
+                            <div class="split-header">
+                                <label class="checkbox-label" for="enableBlockSplitToggle">
+                                    <input type="checkbox" id="enableBlockSplitToggle" onchange="toggleBlockSplitSection(this)" class="form-checkbox">
+                                    <span>Split block across categories / subcategories?</span>
+                                </label>
+                                <span class="split-hint">Allocate exact hrs/mins or %</span>
+                            </div>
+
+                            <div id="blockSplitSection" class="split-body hidden">
+                                <div class="split-count-bar">
+                                    <span class="form-label-inline">Number of Splits:</span>
+                                    <select id="blockSplitCountSelect" onchange="rebuildBlockSplitRows()" class="form-select-sm">
+                                        <option value="1">2 Categories</option>
+                                        <option value="2">3 Categories</option>
+                                        <option value="3">4 Categories</option>
+                                        <option value="4">5 Categories</option>
+                                    </select>
+                                </div>
+
+                                <div id="dynamicBlockSplitRows" class="stack-sm">
+                                    <!-- Populated dynamically -->
+                                </div>
+
+                                <div class="split-footer">
+                                    <span>Unassigned / Buffer Remainder:</span>
+                                    <span id="blockBufferRemainderLabel" class="remainder-val warning">100%</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Repeatable Checklist Builder -->
+                        <div class="sub-panel stack-sm">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items (Optional)</span>
+                                <button type="button" id="toggleChecklistInputBtn" onclick="openChecklistEntryBox()" class="btn btn-secondary btn-sm">+ Add Checklist</button>
+                            </div>
+
+                            <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                <div>
+                                    <label class="form-label" for="chkItemTitle">Checklist Title</label>
+                                    <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Pack laptop" class="form-input">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="chkItemDesc">Description (Optional)</label>
+                                    <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
+                                </div>
+                                <div class="btn-row" style="justify-content:flex-end;">
+                                    <button type="button" onclick="closeChecklistEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
+                                    <button type="button" id="saveChkItemBtn" onclick="saveDraftChecklistItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
+                                </div>
+                            </div>
+
+                            <div id="blockDraftChecklistContainer" class="stack-sm">
                                 <!-- Populated dynamically -->
                             </div>
                         </div>
 
-                        <div id="calendarGridView" class="calendar-scroll-box stack-md">
-                            <p class="empty-state">Please define your Tenure Start and End dates in the setup tab first.</p>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">+ Add Schedule Block</button>
                         </div>
-                    </div>
+                    </form>
                 </div>
 
             </div>
+
+            <!-- Bottom Full-Width Panel: Calendar Day Mapper -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">3. Calendar Day Mapper</h3>
+                        <p class="panel-sub">Click dates to select, then assign a schedule template below.</p>
+                    </div>
+                    <div class="btn-row">
+                        <button onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
+                        <button onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
+                    </div>
+                </div>
+
+                <div id="assignmentBar" class="assignment-bar">
+                    <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
+                    <div class="btn-row" id="assignButtonsContainer">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <div id="calendarGridView" class="calendar-scroll-box">
+                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in the setup tab first.</p>
+                </div>
+            </div>
+
         </section>
-<!-- ================= CATEGORY SUBCATEGORY BREAKDOWN MODAL ================= -->
+
+        <!-- ================= CATEGORY SUBCATEGORY BREAKDOWN MODAL ================= -->
         <div id="categoryBreakdownModal" class="modal-backdrop hidden" onclick="handleModalBackdropClick(event)">
             <div id="categoryModalCard" class="modal-card">
                 <div class="panel-header">
                     <div style="min-width:0;">
-                        <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+                        <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
                             <span id="modalCatDot" class="color-dot"></span>
                             <h3 class="panel-title" id="modalCatTitle">Category Breakdown</h3>
                             <span class="counter-pill" id="modalCatTotalBadge">0 hrs / 0 hrs</span>
@@ -630,7 +656,7 @@
                 </div>
 
                 <!-- Chart Mode Switcher -->
-                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.65rem;">
                     <span class="form-label" style="margin-bottom:0;">Subcategory Distribution &amp; Progress</span>
                     <div class="btn-row">
                         <button type="button" id="pieModeLoggedBtn" onclick="switchModalPieMode('logged')" class="btn btn-secondary btn-sm">🔥 Logged Share</button>
@@ -640,7 +666,7 @@
 
                 <div class="modal-Variable-grid">
                     <!-- Left: SVG Donut / Pie Chart & Legend -->
-                    <div class="sub-panel" style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1rem;">
+                    <div class="sub-panel" style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.1rem;">
                         <div id="modalPieChartContainer" class="pie-chart-wrap">
                             <!-- SVG Donut populated dynamically -->
                         </div>
@@ -650,19 +676,20 @@
                     </div>
 
                     <!-- Right: Horizontal Progress Bars per Subcategory -->
-                    <div id="modalSubcategoryBarsList" class="stack-sm" style="max-height:360px; overflow-y:auto; padding-right:0.25rem;">
+                    <div id="modalSubcategoryBarsList" class="stack-sm" style="max-height:380px; overflow-y:auto; padding-right:0.25rem;">
                         <!-- Horizontal bars populated dynamically -->
                     </div>
                 </div>
             </div>
         </div>
-    <!-- ================= USER AUTH MODAL (SHOWN ONLY IF LOGGED OUT) ================= -->
+
+        <!-- ================= USER AUTH MODAL (SHOWN ONLY IF LOGGED OUT) ================= -->
         <div id="authModal" class="modal-backdrop hidden">
-            <div class="modal-card" style="max-width: 420px;">
+            <div class="modal-card" style="max-width: 440px;">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title" id="authModalTitle">🔐 Sign In to Time Ledger</h3>
-                        <p class="panel-sub">Sign in once on this device—you will stay logged in automatically.</p>
+                        <p class="panel-sub">Sign in once on this device — you will stay logged in automatically.</p>
                     </div>
                 </div>
 
@@ -676,9 +703,9 @@
                         <label class="form-label" for="authPassword">Password</label>
                         <input type="password" id="authPassword" placeholder="Enter password..." required autocomplete="current-password" class="form-input">
                     </div>
-                    <p id="authErrorMsg" class="hidden" style="font-size:0.78rem; color:#fb7185; font-weight:700;"></p>
+                    <p id="authErrorMsg" class="hidden" style="font-size:0.88rem; color:#fb7185; font-weight:700;"></p>
 
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; padding-top:0.25rem;">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; padding-top:0.35rem; flex-wrap:wrap;">
                         <button type="button" id="authSwitchModeBtn" onclick="toggleAuthMode()" class="btn btn-secondary btn-sm">
                             Need an account? Sign Up
                         </button>
@@ -692,8 +719,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=0"></script>
-    <script src="render.js?v=1"></script>
-    <script src="handlers.js?v=1"></script>
+    <script src="state.js?v=2"></script>
+    <script src="render.js?v=2"></script>
+    <script src="handlers.js?v=2"></script>
 </body>
 </html>

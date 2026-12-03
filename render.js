@@ -66,7 +66,6 @@ function isScheduleBlockCompleted(dateStr, startTime, endTime, categoryId) {
     const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
     const blockEndMs = new Date(y, m - 1, d, 0, endMins, 0, 0).getTime();
 
-    // Collect logged intervals for this category that overlap the block window
     const intervals = [];
     (appData.tasks || []).forEach(t => {
         const f = new Date(t.from).getTime();
@@ -86,7 +85,6 @@ function isScheduleBlockCompleted(dateStr, startTime, endTime, categoryId) {
 
     if (intervals.length === 0) return false;
 
-    // Merge overlapping/contiguous logged intervals and check if they cover the entire block
     intervals.sort((a, b) => a[0] - b[0]);
     let coveredMs = 0;
     let [curStart, curEnd] = intervals[0];
@@ -153,11 +151,7 @@ function renderTodayBanner() {
 
                 const div = document.createElement('div');
                 div.className = `schedule-block-card ${isActive ? 'live' : ''} ${isCompleted ? 'is-completed' : ''}`;
-                if (!isActive) {
-                    div.style.background = `linear-gradient(135deg, ${cat.color}38, var(--bg-panel))`;
-                    div.style.borderColor = `${cat.color}88`;
-                    div.style.boxShadow = `0 0 20px -6px ${cat.color}40`;
-                }
+                div.style.setProperty('--item-accent', cat.color);
 
                 if (!isCompleted) {
                     div.onclick = () => prefillLogFromBlock(todayStr, b.start, b.end, b.categoryId, b.label, b.id);
@@ -219,7 +213,7 @@ function renderCategoryDraftSubcategories() {
         const div = document.createElement('div');
         div.className = 'template-block-row';
         div.innerHTML = `
-            <span style="font-weight:700; color:#fff; font-size:0.8rem;">${idx + 1}. ${sub.name}</span>
+            <span style="font-weight:700; color:#fff;">${idx + 1}. ${sub.name}</span>
             <div class="btn-row">
                 <button type="button" onclick="openSubcategoryEntryBox('${sub.id}')" class="btn btn-secondary btn-sm">Edit</button>
                 <button type="button" onclick="deleteDraftSubcategory('${sub.id}')" class="btn-icon-delete">✕</button>
@@ -262,22 +256,20 @@ function renderCategorySelectAndList() {
         const totalBudget = metrics.categoryBudgets[cat.id] || 0;
         const customSubs = subs.filter(s => s.id !== 'sub_general');
         const subPillsHtml = customSubs.length > 0
-            ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; margin-top:0.35rem;">
+            ? `<div class="sub-pills-row">
                 ${customSubs.map(s => `<span class="split-badge">${s.name}</span>`).join('')}
                </div>`
             : '';
 
         const card = document.createElement('div');
         card.className = 'item-card';
-        card.style.background = `linear-gradient(135deg, ${cat.color}38, var(--bg-panel))`;
-        card.style.borderColor = `${cat.color}88`;
-        card.style.boxShadow = `0 0 22px -6px ${cat.color}40`;
+        card.style.setProperty('--item-accent', cat.color);
         card.innerHTML = `
-            <div style="display:flex; align-items:flex-start; gap:0.65rem; min-width:0;">
+            <div style="display:flex; align-items:flex-start; gap:0.7rem; min-width:0;">
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
-                    <h4 style="font-size:0.88rem; font-weight:800; color:#fff;">${cat.name}</h4>
-                ${cat.description ? `<p class="desc-multiline" style="font-size:0.76rem; color:var(--text-secondary); margin-top:0.15rem;">${cat.description}</p>` : ''}
+                    <h4 class="item-card-title">${cat.name}</h4>
+                    ${cat.description ? `<p class="desc-multiline item-card-desc">${cat.description}</p>` : ''}
                     ${subPillsHtml}
                 </div>
             </div>
@@ -321,20 +313,18 @@ function renderCategorySelectAndList() {
 
         const bar = document.createElement('div');
         bar.className = 'breakdown-card clickable';
-        bar.style.background = `linear-gradient(135deg, ${cat.color}38, var(--bg-panel))`;
-        bar.style.borderColor = `${cat.color}88`;
-        bar.style.boxShadow = `0 0 22px -6px ${cat.color}40`;
+        bar.style.setProperty('--item-accent', cat.color);
         bar.onclick = () => openCategoryBreakdownModal(cat.id);
         bar.innerHTML = `
             <div class="breakdown-top">
-                <span style="display:flex; align-items:center; gap:0.45rem; color:#fff;">
+                <span class="breakdown-name-group">
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
                     <span>${cat.name}</span>
-                    <span style="font-size:0.68rem; color:var(--text-muted); font-weight:600;">(View Chart ↗)</span>
+                    <span class="breakdown-chart-hint">(Chart ↗)</span>
                 </span>
-                <span class="font-mono" style="font-size:0.76rem; color:var(--text-secondary);">${formatHours(catLoggedHours)} / ${formatHours(totalBudget)}</span>
+                <span class="font-mono breakdown-hours">${formatHours(catLoggedHours)} / ${formatHours(totalBudget)}</span>
             </div>
-                ${cat.description ? `<p class="desc-multiline" style="font-size:0.75rem; color:var(--text-secondary);">${cat.description}</p>` : ''}
+            ${cat.description ? `<p class="desc-multiline item-card-desc" style="margin-top:0;">${cat.description}</p>` : ''}
             <div class="progress-track">
                 <div class="progress-fill" style="width: ${pct}%; background-color: ${cat.color}"></div>
             </div>
@@ -389,17 +379,14 @@ function formatLogTimestampRange(fromStr, toStr) {
 
     const getTimeLabel = (d) => d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    // Point-in-time completed action task
     if (fromStr === toStr) {
         return `${getDayLabel(f)}, ${getTimeLabel(f)}`;
     }
 
-    // Same calendar day: show the day label only once
     if (toDateKey(f) === toDateKey(to)) {
         return `${getDayLabel(f)}, ${getTimeLabel(f)} ➔ ${getTimeLabel(to)}`;
     }
 
-    // Spans across multiple days: show both day labels
     return `${getDayLabel(f)}, ${getTimeLabel(f)} ➔ ${getDayLabel(to)}, ${getTimeLabel(to)}`;
 }
 
@@ -411,7 +398,7 @@ function renderTasksTable() {
 
     if (appData.tasks.length === 0) {
         const emptyMsg = `<div class="empty-state">No time blocks logged yet.</div>`;
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--text-secondary);">No time blocks logged yet.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:1.75rem; color:var(--text-muted);">No time blocks logged yet.</td></tr>`;
         mobileList.innerHTML = emptyMsg;
         return;
     }
@@ -435,7 +422,7 @@ function renderTasksTable() {
 
         const isPointInTime = (t.from === t.to);
         const durationDisplay = isPointInTime
-            ? `<span style="color:#34d399; font-weight:700;">Completed ✓</span>`
+            ? `<span class="log-completed-label">Completed ✓</span>`
             : `${((to - f) / (1000 * 60 * 60)).toFixed(1)} hrs`;
 
         const timeDisplay = `<span class="time-pill">${formatLogTimestampRange(t.from, t.to)}</span>`;
@@ -448,17 +435,17 @@ function renderTasksTable() {
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>
-                <div style="display:flex; align-items:center; gap:0.5rem; font-weight:700; color:#fff;">
+                <div class="log-cat-cell">
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
                     <span>${cat.name}</span>
                     ${splitBadgeText}
                 </div>
             </td>
-            <td class="font-mono" style="color:#d8b4fe; font-weight:700;">${durationDisplay}</td>
+            <td class="font-mono log-duration">${durationDisplay}</td>
             <td>${timeDisplay}</td>
             <td>
-                <div style="font-weight:700; color:#fff;">${taskTitle}</div>
-                ${taskDesc ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
+                <div class="log-title-text">${taskTitle}</div>
+                ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
             </td>
             <td class="text-right">
                 <div class="btn-row" style="justify-content:flex-end; flex-wrap:nowrap;">
@@ -473,19 +460,19 @@ function renderTasksTable() {
         const card = document.createElement('div');
         card.className = 'mobile-log-card';
         card.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between;">
-                <div style="display:flex; align-items:center; gap:0.5rem; font-weight:700; color:#fff;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
+                <div class="log-cat-cell">
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
                     <span>${cat.name}</span>
                     ${splitBadgeText}
                 </div>
-                <span class="font-mono" style="color:#d8b4fe; font-weight:700;">${durationDisplay}</span>
+                <span class="font-mono log-duration">${durationDisplay}</span>
             </div>
             <div>${timeDisplay}</div>
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; padding-top:0.4rem; border-top:1px solid var(--border-subtle);">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.75rem; padding-top:0.55rem; border-top:1px solid var(--border-subtle);">
                 <div style="min-width:0;">
-                    <div style="font-weight:700; color:#fff;">📝 ${taskTitle}</div>
-                    ${taskDesc ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary);">${taskDesc}</div>` : ''}
+                    <div class="log-title-text">📝 ${taskTitle}</div>
+                    ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
                 </div>
                 <div class="btn-row" style="flex-shrink:0;">
                     ${isActionTaskLog ? `<button onclick="revertActionTaskLog('${t.id}')" class="btn btn-secondary btn-sm">↩ Revert</button>` : ''}
@@ -517,7 +504,6 @@ function renderTemplatesList() {
     });
     if (currentSelectedCat) catSelect.value = currentSelectedCat;
 
-    // Keep all templates populated in the Block Builder dropdown
     appData.templates.forEach(tpl => {
         const opt = document.createElement('option');
         opt.value = tpl.id;
@@ -526,7 +512,6 @@ function renderTemplatesList() {
     });
     if (currentSelectedTpl) tplSelect.value = currentSelectedTpl;
 
-    // Filter displayed template cards by the search bar query
     const searchInput = document.getElementById('templateSearchInput');
     const searchQuery = searchInput ? searchInput.value.trim().toLowerCase() : '';
 
@@ -548,9 +533,7 @@ function renderTemplatesList() {
     filteredTemplates.forEach(tpl => {
         const div = document.createElement('div');
         div.className = 'template-card';
-        div.style.background = `linear-gradient(135deg, ${tpl.color}38, var(--bg-panel))`;
-        div.style.borderColor = `${tpl.color}88`;
-        div.style.boxShadow = `0 0 24px -6px ${tpl.color}40`;
+        div.style.setProperty('--item-accent', tpl.color);
 
         let blocksHtml = '';
         if (tpl.blocks && tpl.blocks.length > 0) {
@@ -573,7 +556,7 @@ function renderTemplatesList() {
                     : '';
                 return `
                     <div class="template-block-row">
-                        <span style="color:var(--text-primary);"><strong class="font-mono" style="color:#fff;">${b.start}-${b.end}</strong>: ${b.label} <span style="color:var(--text-secondary);">(${cat.name}${subText})</span>${splitBadge}${chkBadge}</span>
+                        <span style="color:var(--text-primary);"><strong class="font-mono" style="color:#fff;">${b.start}-${b.end}</strong>: ${b.label} <span style="color:var(--text-muted);">(${cat.name}${subText})</span>${splitBadge}${chkBadge}</span>
                         <div class="btn-row">
                             <button onclick="editBlock('${tpl.id}', '${b.id}')" class="btn btn-secondary btn-sm">Edit</button>
                             <button onclick="deleteBlock('${tpl.id}', '${b.id}')" class="btn-icon-delete">✕</button>
@@ -586,10 +569,10 @@ function renderTemplatesList() {
         }
 
         div.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between; padding-bottom:0.5rem; border-bottom:1px solid var(--border-subtle);">
-                <div style="display:flex; align-items:center; gap:0.5rem;">
+            <div class="template-card-header">
+                <div style="display:flex; align-items:center; gap:0.55rem;">
                     <span class="color-dot" style="background-color: ${tpl.color}"></span>
-                    <span style="font-weight:800; color:#fff;">${tpl.name}</span>
+                    <span class="template-card-name">${tpl.name}</span>
                 </div>
                 <div class="btn-row">
                     <button onclick="duplicateTemplate('${tpl.id}')" class="btn btn-copy btn-sm">Copy</button>
@@ -746,20 +729,20 @@ function renderTaskQueueList() {
         const div = document.createElement('div');
         div.className = `task-queue-card ${urgencyClass}`;
         div.innerHTML = `
-            <div style="display:flex; align-items:flex-start; gap:0.65rem; min-width:0;">
+            <div style="display:flex; align-items:flex-start; gap:0.75rem; min-width:0;">
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff;">
+                    <div class="task-queue-title">
                         <span>${displayTitle}</span>
                         ${badgeHtml}
                     </div>
-                    ${displayDesc ? `<p class="desc-multiline" style="font-size:0.8rem; color:var(--text-secondary); margin-top:0.2rem;">${displayDesc}</p>` : ''}
-                    <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.25rem;">
+                    ${displayDesc ? `<p class="desc-multiline task-queue-desc">${displayDesc}</p>` : ''}
+                    <div class="task-queue-meta">
                         Due: <strong class="font-mono" style="color:#fff;">${formattedDeadline}</strong> • <span>${cat.name} ➔ ${subObj.name}</span>
                     </div>
                 </div>
             </div>
-            <div class="btn-row">
+            <div class="btn-row" style="flex-shrink:0;">
                 <button onclick="editQueueTask('${task.id}')" class="btn btn-secondary btn-sm">Edit</button>
                 <button onclick="completeQueueTaskDirectly('${task.id}')" class="btn btn-success btn-sm">Done ✓</button>
                 <button onclick="deleteQueueTask('${task.id}')" class="btn-icon-delete">✕</button>
@@ -775,7 +758,7 @@ function renderCalendarMatrix() {
     const endStr = appData.tenure.end;
 
     if (!startStr || !endStr) {
-        container.innerHTML = `<p class="empty-state">Please define your Tenure Start and End dates in the setup tab first.</p>`;
+        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in the setup tab first.</p>`;
         return;
     }
 
@@ -783,7 +766,7 @@ function renderCalendarMatrix() {
     const endDate = new Date(endStr);
 
     if (endDate <= startDate) {
-        container.innerHTML = `<p class="empty-state">Invalid tenure range.</p>`;
+        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Invalid tenure range.</p>`;
         return;
     }
 
@@ -836,7 +819,7 @@ function renderCalendarMatrix() {
 
             const dayNum = dateObj.getDate();
             const assignedTplId = appData.dayMappings[dateKey];
-            let tplColor = '#27272a';
+            let tplColor = '#334155';
 
             if (assignedTplId) {
                 const tpl = appData.templates.find(t => t.id === assignedTplId);
@@ -847,7 +830,7 @@ function renderCalendarMatrix() {
 
             const dayBox = document.createElement('div');
             dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${(isPast && !isSelected && !isToday) ? 'is-past' : ''}`;
-            dayBox.style.backgroundColor = assignedTplId ? `${tplColor}28` : '#121626';
+            dayBox.style.backgroundColor = assignedTplId ? `${tplColor}26` : 'var(--bg-input)';
 
             dayBox.innerHTML = `
                 <span class="day-num">${dayNum}</span>
@@ -884,7 +867,7 @@ function renderAssignButtons() {
     container.innerHTML = '';
 
     if (appData.templates.length === 0) {
-        container.innerHTML = `<span style="font-size:0.78rem; color:var(--text-secondary);">Create a template first</span>`;
+        container.innerHTML = `<span style="font-size:0.86rem; color:var(--text-muted);">Create a template first</span>`;
         return;
     }
 
@@ -1291,6 +1274,7 @@ function updateBlockSplitMath() {
         label.classList.add('warning');
     }
 }
+
 function renderBlockDraftChecklist() {
     const container = document.getElementById('blockDraftChecklistContainer');
     if (!container) return;
@@ -1305,8 +1289,8 @@ function renderBlockDraftChecklist() {
         div.className = 'template-block-row';
         div.innerHTML = `
             <div style="min-width:0;">
-                <div style="font-weight:700; color:#fff; font-size:0.8rem;">${idx + 1}. ${item.title}</div>
-                ${item.description ? `<div class="desc-multiline" style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
+                <div style="font-weight:700; color:#fff;">${idx + 1}. ${item.title}</div>
+                ${item.description ? `<div class="desc-multiline log-desc-text">${item.description}</div>` : ''}
             </div>
             <div class="btn-row">
                 <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
@@ -1316,6 +1300,7 @@ function renderBlockDraftChecklist() {
         container.appendChild(div);
     });
 }
+
 function renderTodayChecklists() {
     const container = document.getElementById('todayChecklistContainer');
     const subEl = document.getElementById('checklistTemplateSub');
@@ -1347,7 +1332,6 @@ function renderTodayChecklists() {
         subEl.innerHTML = `Active Template: <strong style="color:#fff;">${tpl.name}</strong> (${todayStr})`;
     }
 
-    // Sort blocks in chronological order; each block (point in time) with checklists gets its own box
     const sortedBlocks = [...(tpl.blocks || [])].sort((a, b) => a.start.localeCompare(b.start));
     const blockGroups = [];
 
@@ -1398,15 +1382,13 @@ function renderTodayChecklists() {
 
         const box = document.createElement('div');
         box.className = 'checklist-cat-box';
-        box.style.background = `linear-gradient(135deg, ${cat.color}42, var(--bg-panel))`;
-        box.style.borderColor = `${cat.color}99`;
-        box.style.boxShadow = `0 0 24px -6px ${cat.color}45`;
+        box.style.setProperty('--item-accent', cat.color);
 
         const itemsHtml = group.entries.map(entry => {
             const isDone = Array.isArray(entry.chk.completedDates) && entry.chk.completedDates.includes(todayStr);
             return `
                 <div class="checklist-item-row ${isDone ? 'is-done' : ''}">
-                    <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
+                    <label style="display:flex; align-items:flex-start; gap:0.7rem; cursor:pointer; min-width:0; flex:1;">
                         <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
                             ${isDone ? 'checked' : ''}
                             onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}', '${todayStr}')">
@@ -1426,14 +1408,14 @@ function renderTodayChecklists() {
         box.innerHTML = `
             <div class="checklist-cat-header">
                 <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.5rem; font-weight:800; color:#fff; font-size:0.9rem;">
+                    <div class="checklist-cat-title">
                         <span class="color-dot" style="background-color: ${cat.color}"></span>
                         <span>${cat.name}</span>
-                        <span style="font-size:0.76rem; font-weight:600; color:var(--text-secondary);">• ${group.blockLabel}</span>
+                        <span class="checklist-cat-block">• ${group.blockLabel}</span>
                     </div>
-                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.15rem;">⏰ ${group.blockTime}</div>
+                    <div class="font-mono checklist-cat-time">⏰ ${group.blockTime}</div>
                 </div>
-                <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.35); padding:0.15rem 0.55rem; border-radius:999px; flex-shrink:0;">
+                <span class="font-mono checklist-count-badge">
                     ${doneInBox}/${group.entries.length}
                 </span>
             </div>
@@ -1444,6 +1426,7 @@ function renderTodayChecklists() {
         container.appendChild(box);
     });
 }
+
 // ==========================================================================
 // CATEGORY SUBCATEGORY BREAKDOWN MODAL (SVG DONUT CHART + HORIZONTAL BARS)
 // ==========================================================================
@@ -1490,7 +1473,6 @@ function renderCategoryBreakdownModalContent() {
     const subs = getCategorySubcategories(cat);
     const subBudgetsMap = (metrics.subcategoryBudgets && metrics.subcategoryBudgets[cat.id]) || {};
 
-    // Calculate logged hours per subcategory within the active tenure window
     const subLoggedMap = {};
     subs.forEach(s => { subLoggedMap[s.id] = 0; });
 
@@ -1527,25 +1509,20 @@ function renderCategoryBreakdownModalContent() {
     const totalCatLogged = Object.values(subLoggedMap).reduce((a, b) => a + b, 0);
     const totalCatBudget = metrics.categoryBudgets[cat.id] || 0;
 
-    // Auto-select 'planned' mode if nothing is logged yet but budget exists
     if (totalCatLogged === 0 && totalCatBudget > 0 && activeModalPieMode === 'logged') {
         activeModalPieMode = 'planned';
     }
 
-    // Style the modal card with the category's glowing theme
     const modalCard = document.getElementById('categoryModalCard');
     if (modalCard) {
-        modalCard.style.background = `linear-gradient(135deg, ${cat.color}35, #0d111f 75%)`;
-        modalCard.style.borderColor = `${cat.color}99`;
-        modalCard.style.boxShadow = `0 20px 50px rgba(0,0,0,0.8), 0 0 35px -6px ${cat.color}55`;
+        modalCard.style.borderTop = `4px solid ${cat.color}`;
     }
 
     document.getElementById('modalCatDot').style.backgroundColor = cat.color;
     document.getElementById('modalCatTitle').innerText = `${cat.name} — Subcategory Breakdown`;
     document.getElementById('modalCatTotalBadge').innerText = `${formatHours(totalCatLogged)} / ${formatHours(totalCatBudget)}`;
-    document.getElementById('modalCatDesc').innerText = cat.description || 'Click between Logged Share and Planned Budget to inspect distribution.';
+    document.getElementById('modalCatDesc').innerText = cat.description || 'Switch between Logged Share and Planned Budget to inspect distribution.';
 
-    // Highlight active chart mode button
     const loggedBtn = document.getElementById('pieModeLoggedBtn');
     const plannedBtn = document.getElementById('pieModePlannedBtn');
     if (loggedBtn && plannedBtn) {
@@ -1572,19 +1549,18 @@ function renderCategoryBreakdownModalContent() {
         };
     });
 
-    // Build SVG Donut Chart
     const chartTotal = activeModalPieMode === 'logged' ? totalCatLogged : Math.max(0, totalCatBudget);
-    const radius = 72;
+    const radius = 76;
     const circumference = 2 * Math.PI * radius;
 
     if (chartTotal <= 0.001) {
         pieContainer.innerHTML = `
-            <svg width="200" height="200" viewBox="0 0 200 200">
-                <circle cx="100" cy="100" r="${radius}" fill="transparent" stroke="#1e2438" stroke-width="24"></circle>
+            <svg width="210" height="210" viewBox="0 0 210 210">
+                <circle cx="105" cy="105" r="${radius}" fill="transparent" stroke="#1e293b" stroke-width="24"></circle>
             </svg>
             <div class="pie-center-label">
-                <span style="font-size:0.7rem; color:var(--text-secondary); text-transform:uppercase; font-weight:800;">${activeModalPieMode}</span>
-                <span class="font-mono" style="font-size:1.05rem; font-weight:800; color:#fff;">0 hrs</span>
+                <span style="font-size:0.78rem; color:var(--text-muted); text-transform:uppercase; font-weight:800;">${activeModalPieMode}</span>
+                <span class="font-mono" style="font-size:1.15rem; font-weight:800; color:#fff;">0 hrs</span>
             </div>
         `;
     } else {
@@ -1597,28 +1573,27 @@ function renderCategoryBreakdownModalContent() {
             const dashOffset = -cumulativePct * circumference;
             cumulativePct += pct;
 
-            return `<circle cx="100" cy="100" r="${radius}" fill="transparent"
+            return `<circle cx="105" cy="105" r="${radius}" fill="transparent"
                         stroke="${item.color}" stroke-width="24"
                         stroke-dasharray="${dashLength} ${circumference}"
                         stroke-dashoffset="${dashOffset}"
-                        transform="rotate(-90 100 100)" />`;
+                        transform="rotate(-90 105 105)" />`;
         }).join('');
 
         pieContainer.innerHTML = `
-            <svg width="200" height="200" viewBox="0 0 200 200" style="filter: drop-shadow(0 0 12px rgba(0,0,0,0.5));">
-                <circle cx="100" cy="100" r="${radius}" fill="transparent" stroke="#161b2e" stroke-width="24"></circle>
+            <svg width="210" height="210" viewBox="0 0 210 210">
+                <circle cx="105" cy="105" r="${radius}" fill="transparent" stroke="#161d31" stroke-width="24"></circle>
                 ${circlesHtml}
             </svg>
             <div class="pie-center-label">
-                <span style="font-size:0.68rem; color:var(--text-secondary); text-transform:uppercase; font-weight:800;">
+                <span style="font-size:0.76rem; color:var(--text-muted); text-transform:uppercase; font-weight:800;">
                     ${activeModalPieMode === 'logged' ? 'Total Logged' : 'Total Planned'}
                 </span>
-                <span class="font-mono" style="font-size:1.1rem; font-weight:800; color:#fff;">${formatHours(chartTotal)}</span>
+                <span class="font-mono" style="font-size:1.2rem; font-weight:800; color:#fff;">${formatHours(chartTotal)}</span>
             </div>
         `;
     }
 
-    // Build Legend & Horizontal Progress Bars
     subItems.forEach(item => {
         const activeVal = Math.max(0, activeModalPieMode === 'logged' ? item.logged : item.planned);
         const sharePct = chartTotal > 0 ? ((activeVal / chartTotal) * 100).toFixed(1) : '0.0';
@@ -1626,30 +1601,27 @@ function renderCategoryBreakdownModalContent() {
         const leg = document.createElement('div');
         leg.className = 'pie-legend-item';
         leg.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.4rem; min-width:0;">
-                <span class="color-dot" style="background-color:${item.color}; width:0.65rem; height:0.65rem;"></span>
+            <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
+                <span class="color-dot" style="background-color:${item.color}; width:0.7rem; height:0.7rem;"></span>
                 <span style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${item.name}</span>
             </div>
             <span class="font-mono" style="color:var(--text-secondary); font-weight:700;">${sharePct}%</span>
         `;
         legendContainer.appendChild(leg);
 
-        // Horizontal Progress Bar Card for Subcategory
         let barPct = item.planned > 0 ? Math.min(100, (item.logged / item.planned) * 100) : (item.logged > 0 ? 100 : 0);
         barPct = item.planned - item.logged < 0 ? 100 : barPct;
 
         const barCard = document.createElement('div');
         barCard.className = 'breakdown-card';
-        barCard.style.background = `linear-gradient(135deg, ${item.color}32, var(--bg-panel))`;
-        barCard.style.borderColor = `${item.color}88`;
-        barCard.style.boxShadow = `0 0 18px -6px ${item.color}35`;
+        barCard.style.setProperty('--item-accent', item.color);
         barCard.innerHTML = `
             <div class="breakdown-top">
-                <span style="display:flex; align-items:center; gap:0.45rem; color:#fff;">
+                <span class="breakdown-name-group">
                     <span class="color-dot" style="background-color: ${item.color}"></span>
                     <span>${item.name}</span>
                 </span>
-                <span class="font-mono" style="font-size:0.76rem; color:var(--text-secondary);">
+                <span class="font-mono breakdown-hours">
                     ${formatHours(item.logged)} / ${formatHours(item.planned)}
                 </span>
             </div>

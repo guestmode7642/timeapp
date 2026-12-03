@@ -15,7 +15,7 @@ function switchTab(tabId) {
         renderCalendarMatrix();
     }
 }
-
+let isLogPrefilledFromSchedule = false;
 // --- Prefill Logger from Timetable Block (Including Subcategories & Planned Splits) ---
 function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, blockId = null) {
     let endDateStr = dateStr;
@@ -64,10 +64,64 @@ function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, bloc
         splitToggle.checked = false;
         splitSection.classList.add('hidden');
     }
-
+    isLogPrefilledFromSchedule = true;
     document.getElementById('logSection').scrollIntoView({ behavior: 'smooth' });
 }
+function cancelLogForm() {
+    const fromInput = document.getElementById('logFromTime');
+    const toInput = document.getElementById('logToTime');
+    const catSelect = document.getElementById('logCategory');
+    const subSelect = document.getElementById('logSubcategory');
+    const titleInput = document.getElementById('logTitle');
+    const noteInput = document.getElementById('logNote');
+    const splitToggle = document.getElementById('enableSplitToggle');
+    const splitSection = document.getElementById('splitSection');
+    const splitCountSelect = document.getElementById('splitCountSelect');
+    const dynamicSplitRows = document.getElementById('dynamicSplitRows');
 
+    // Clear pre-entered fields
+    if (toInput) toInput.value = '';
+    if (titleInput) titleInput.value = '';
+    if (noteInput) noteInput.value = '';
+
+    // Restore default From Time (latest logged task's end time, or tenure start)
+    if (fromInput) {
+        if (appData.tasks && appData.tasks.length > 0) {
+            const lastTask = appData.tasks[appData.tasks.length - 1];
+            fromInput.value = typeof toLocalDatetimeString === 'function'
+                ? toLocalDatetimeString(lastTask.to)
+                : (lastTask.to || '');
+        } else if (appData.tenure && appData.tenure.start) {
+            fromInput.value = appData.tenure.start;
+        } else {
+            fromInput.value = '';
+        }
+    }
+
+    // Reset Category & Subcategory to defaults
+    if (catSelect && appData.categories && appData.categories.length > 0) {
+        catSelect.value = appData.categories[0].id;
+        if (subSelect && typeof populateSubcategorySelect === 'function') {
+            populateSubcategorySelect(subSelect, catSelect.value, 'sub_general');
+        }
+    }
+
+    // Collapse and clear split sliders
+    if (splitToggle) splitToggle.checked = false;
+    if (splitSection) splitSection.classList.add('hidden');
+    if (splitCountSelect) splitCountSelect.value = '1';
+    if (dynamicSplitRows) dynamicSplitRows.innerHTML = '';
+    if (typeof updateSplitMath === 'function') updateSplitMath();
+
+    // Scroll back up to Today's Planned Schedule if opened from a schedule block
+    if (isLogPrefilledFromSchedule) {
+        isLogPrefilledFromSchedule = false;
+        const todayBanner = document.getElementById('todayBanner');
+        if (todayBanner) {
+            todayBanner.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }
+}
 // --- Tenure & Category Handlers ---
 function handleTenureSubmit(e) {
     e.preventDefault();
@@ -581,7 +635,7 @@ function handleTaskSubmit(e) {
 
     const taskId = 't_' + Date.now();
     appData.tasks.push({ id: taskId, categoryId: mainCategoryId, subcategoryId: mainSubcategoryId, from, to, title, note: label, splits });
-
+    isLogPrefilledFromSchedule = false;
     saveData();
 
     document.getElementById('taskLogForm').reset();

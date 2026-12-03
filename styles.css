@@ -6,20 +6,20 @@
 
     /* Surface Hierarchy */
     --bg-base: #070a12;
-    --bg-panel: #0f1422;
-    --bg-elevated: #151c2f;
-    --bg-card: #121829;
-    --bg-input: #090d18;
+    --bg-panel: #101626;
+    --bg-elevated: #182138;
+    --bg-card: #141c30;
+    --bg-input: #0a0f1d;
 
-    /* Borders */
-    --border-subtle: rgba(148, 163, 184, 0.14);
-    --border-default: rgba(148, 163, 184, 0.24);
-    --border-bright: rgba(148, 163, 184, 0.4);
+    /* Brighter Borders */
+    --border-subtle: rgba(148, 163, 184, 0.22);
+    --border-default: rgba(148, 163, 184, 0.36);
+    --border-bright: rgba(203, 213, 225, 0.55);
 
-    /* Typography */
-    --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-muted: #94a3b8;
+    /* Brighter High-Contrast Typography */
+    --text-primary: #ffffff;
+    --text-secondary: #e2e8f0;
+    --text-muted: #cbd5e1;
 
     /* Brand & Status Accents */
     --accent-cyan: #22d3ee;
@@ -1091,6 +1091,13 @@ textarea.form-input {
     background: var(--bg-input);
 }
 
+.history-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.92rem;
+    display: none;
+}
 
 @media (min-width: 720px) {
     .history-table {
@@ -1811,9 +1818,26 @@ textarea.form-input {
     border-color: #fb7185;
 }
 
-/* 1. Wider Modal + Prevent Left Column from Crushing Right Column */
+/* 1. Modal Card & Two-Column Grid (Restored Base + Wider Layout) */
 .modal-card {
+    width: 100%;
     max-width: 980px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-default);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    border-radius: var(--radius-lg);
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+}
+
+.modal-Variable-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.2rem;
 }
 
 @media (min-width: 768px) {
@@ -1834,14 +1858,14 @@ textarea.form-input {
     gap: 0.5rem;
 }
 
-/* 2. Prevent Subcategory Name & Hours from Overlapping */
+/* 2. Category Breakdown Header (No Vertical Stacking or Overlap) */
 .breakdown-top {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 0.4rem 0.75rem;
-    font-size: 0.94rem;
+    font-size: 0.95rem;
     font-weight: 700;
 }
 
@@ -1856,25 +1880,21 @@ textarea.form-input {
 }
 
 .breakdown-chart-hint {
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     color: var(--text-muted);
     font-weight: 600;
     white-space: nowrap;
 }
 
-.breakdown-name-group .color-dot {
-    margin-top: 0.3rem;
-}
-
 .breakdown-hours {
-    font-size: 0.84rem;
+    font-size: 0.86rem;
     color: var(--text-secondary);
     font-weight: 700;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
-/* 3. Give Task Title & Description Full Remaining Width in Logged History */
+/* 3. Logged History Column Proportions */
 .history-table thead {
     box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
 }
@@ -1895,4 +1915,17 @@ textarea.form-input {
 .history-table td:nth-child(4) {
     width: 100%;
     min-width: 260px;
+}
+
+/* 4. Keep Completed/Past Items Clearly Readable */
+.schedule-block-card.is-completed {
+    opacity: 0.82;
+}
+
+.checklist-item-row.is-done {
+    opacity: 0.72;
+}
+
+.calendar-day-tile.is-past {
+    opacity: 0.72;
 }

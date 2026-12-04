@@ -2,19 +2,49 @@
 // EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION
 // ==========================================================================
 
-// --- Tab Navigation ---
-function switchTab(tabId) {
-    ['dashboard', 'tasks', 'setup', 'templates'].forEach(t => {
+// --- Tab Navigation & Mobile Back-Gesture History ---
+let activeTabId = 'dashboard';
+
+function switchTab(tabId, pushHistory = true) {
+    const validTabs = ['dashboard', 'tasks', 'analytics', 'templates'];
+    if (!validTabs.includes(tabId)) tabId = 'dashboard';
+
+    const isChangingTab = (tabId !== activeTabId);
+
+    validTabs.forEach(t => {
         document.getElementById(`tab-${t}`).classList.add('hidden');
         document.getElementById(`btn-${t}`).classList.remove('active');
     });
     document.getElementById(`tab-${tabId}`).classList.remove('hidden');
     document.getElementById(`btn-${tabId}`).classList.add('active');
 
-    if (tabId === 'templates') {
+    if (pushHistory && isChangingTab) {
+        history.pushState({ tab: tabId, modal: null }, '', `#${tabId}`);
+    }
+
+    activeTabId = tabId;
+
+    if (isChangingTab) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    if (tabId === 'analytics') {
         renderCalendarMatrix();
     }
 }
+
+window.addEventListener('popstate', (event) => {
+    // 1. If the Category Breakdown modal is open, close it first
+    const breakdownModal = document.getElementById('categoryBreakdownModal');
+    if (breakdownModal && !breakdownModal.classList.contains('hidden')) {
+        closeCategoryBreakdownModal(true);
+        return;
+    }
+
+    // 2. Otherwise navigate back to the previous tab in history
+    const targetTab = (event.state && event.state.tab) ? event.state.tab : 'dashboard';
+    switchTab(targetTab, false);
+});
 let isLogPrefilledFromSchedule = false;
 // --- Prefill Logger from Timetable Block (Including Subcategories & Planned Splits) ---
 function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, blockId = null) {
@@ -135,8 +165,8 @@ function handleTenureSubmit(e) {
 
     appData.tenure = { start, end };
     saveData();
+    renderCalendarMatrix();
     alert('Tenure saved successfully!');
-    switchTab('dashboard');
 }
 
 function syncCatColorText(val) {
@@ -1362,10 +1392,12 @@ function handleAccountButtonClick() {
         document.getElementById('authModal').classList.remove('hidden');
     }
 }
+// Seed initial history state so back-gestures know the root tab
+history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
+
 // Initial local render + immediate cloud sync
 renderApp();
 pullFromCloud();
-
 // Auto-pull latest data whenever you switch back to this tab on phone or laptop
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

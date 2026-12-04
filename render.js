@@ -1334,6 +1334,7 @@ function renderTodayChecklists() {
         subEl.innerHTML = `Active Template: <strong style="color:#fff;">${tpl.name}</strong> (${todayStr})`;
     }
 
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
     const sortedBlocks = [...(tpl.blocks || [])].sort((a, b) => a.start.localeCompare(b.start));
     const blockGroups = [];
 
@@ -1348,6 +1349,15 @@ function renderTodayChecklists() {
             name: 'Category',
             color: '#6366f1'
         };
+
+        const [startH, startM] = block.start.split(':').map(Number);
+        const [endH, endM] = block.end.split(':').map(Number);
+        const blockStartMins = startH * 60 + startM;
+        let blockEndMins = endH * 60 + endM;
+        if (blockEndMins === 0 && blockStartMins > 0) {
+            blockEndMins = 1440;
+        }
+        const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
 
         const entries = block.checklist.map(chk => {
             const isDone = Array.isArray(chk.completedDates) && chk.completedDates.includes(todayStr);
@@ -1365,6 +1375,7 @@ function renderTodayChecklists() {
             category: cat,
             blockTime: `${block.start} ➔ ${block.end}`,
             blockLabel: block.label,
+            isActive,
             entries
         });
     });
@@ -1383,7 +1394,7 @@ function renderTodayChecklists() {
         const doneInBox = group.entries.filter(e => Array.isArray(e.chk.completedDates) && e.chk.completedDates.includes(todayStr)).length;
 
         const box = document.createElement('div');
-        box.className = 'checklist-cat-box';
+        box.className = `checklist-cat-box ${group.isActive ? 'live' : ''}`;
         box.style.setProperty('--item-accent', cat.color);
 
         const itemsHtml = group.entries.map(entry => {
@@ -1414,6 +1425,7 @@ function renderTodayChecklists() {
                         <span class="color-dot" style="background-color: ${cat.color}"></span>
                         <span>${cat.name}</span>
                         <span class="checklist-cat-block">• ${group.blockLabel}</span>
+                        ${group.isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
                     </div>
                     <div class="font-mono checklist-cat-time">⏰ ${group.blockTime}</div>
                 </div>
@@ -1486,15 +1498,24 @@ function openCategoryBreakdownModal(catId) {
     if (!modal) return;
     modal.classList.remove('hidden');
     renderCategoryBreakdownModalContent();
+
+    const currentTab = typeof activeTabId !== 'undefined' ? activeTabId : 'analytics';
+    if (!history.state || history.state.modal !== 'categoryBreakdown') {
+        history.pushState({ tab: currentTab, modal: 'categoryBreakdown' }, '', `#${currentTab}-breakdown`);
+    }
 }
 
-function closeCategoryBreakdownModal() {
+function closeCategoryBreakdownModal(fromPopState = false) {
     activeBreakdownModalCatId = null;
     hoveredPieSubId = null;
     pinnedPieSubId = null;
     activePieModalState = null;
     const modal = document.getElementById('categoryBreakdownModal');
     if (modal) modal.classList.add('hidden');
+
+    if (!fromPopState && history.state && history.state.modal === 'categoryBreakdown') {
+        history.back();
+    }
 }
 
 function handleModalBackdropClick(e) {

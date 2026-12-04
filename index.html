@@ -10,8 +10,8 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
-    <link rel="manifest" href="/manifest.json?v=2">
-    <link rel="stylesheet" href="styles.css?v=2">
+    <link rel="manifest" href="/manifest.json?v=3">
+    <link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 
@@ -38,59 +38,20 @@
             </div>
 
             <nav class="nav-bar" aria-label="Main Navigation">
-                <button onclick="switchTab('dashboard')" id="btn-dashboard" class="nav-btn active">Dashboard</button>
-                <button onclick="switchTab('tasks')" id="btn-tasks" class="nav-btn">Action Tasks</button>
-                <button onclick="switchTab('setup')" id="btn-setup" class="nav-btn">Tenure &amp; Cats</button>
-                <button onclick="switchTab('templates')" id="btn-templates" class="nav-btn">Schedules</button>
+                <button onclick="switchTab('dashboard')" id="btn-dashboard" class="nav-btn active">Today</button>
+                <button onclick="switchTab('tasks')" id="btn-tasks" class="nav-btn">Tasks</button>
+                <button onclick="switchTab('analytics')" id="btn-analytics" class="nav-btn">Analytics</button>
+                <button onclick="switchTab('templates')" id="btn-templates" class="nav-btn">Setup</button>
             </nav>
         </div>
     </header>
 
     <main class="app-main">
 
-        <!-- ================= TAB 1: DASHBOARD ================= -->
+        <!-- ================= TAB 1: TODAY ================= -->
         <section id="tab-dashboard" class="tab-section">
 
-            <!-- Top 4 KPI Metric Blocks -->
-            <div class="metric-grid">
-                <div class="metric-card metric-sky">
-                    <div class="metric-top">
-                        <span class="metric-label">Total Tenure</span>
-                        <span class="metric-emoji">🏛️</span>
-                    </div>
-                    <div class="metric-value" id="statTotalHours">0 hrs</div>
-                    <div class="metric-sub" id="statTenureDates">Not set</div>
-                </div>
-
-                <div class="metric-card metric-emerald">
-                    <div class="metric-top">
-                        <span class="metric-label">Logged / Burned</span>
-                        <span class="metric-emoji">🔥</span>
-                    </div>
-                    <div class="metric-value" id="statBurnedHours">0 hrs</div>
-                    <div class="metric-sub" id="statBurnedPercent">0% of tenure</div>
-                </div>
-
-                <div class="metric-card metric-cyan">
-                    <div class="metric-top">
-                        <span class="metric-label">Available Balance</span>
-                        <span class="metric-emoji">⚡</span>
-                    </div>
-                    <div class="metric-value" id="statAvailableBalance">0 hrs</div>
-                    <div class="metric-sub">Remaining time</div>
-                </div>
-
-                <div class="metric-card metric-amber">
-                    <div class="metric-top">
-                        <span class="metric-label">Unassigned Reserve</span>
-                        <span class="metric-emoji">🛡️</span>
-                    </div>
-                    <div class="metric-value" id="statBufferHours">0 hrs</div>
-                    <div class="metric-sub">Buffer pool</div>
-                </div>
-            </div>
-
-            <!-- Today's Mapped Schedule Timetable Banner -->
+            <!-- 1. Today's Mapped Schedule Timetable Banner -->
             <div id="todayBanner" class="panel banner-panel">
                 <div class="banner-header">
                     <div>
@@ -105,152 +66,7 @@
                 </div>
             </div>
 
-            <!-- Main Dashboard Grid: Left (Logger + History) & Right (Sticky Category Breakdown) -->
-            <div class="dashboard-grid">
-
-                <!-- Left Column -->
-                <div class="stack-lg">
-                    <!-- Task Logging Form -->
-                    <div class="panel spotlight-panel" id="logSection">
-                        <div class="panel-header">
-                            <div>
-                                <h3 class="panel-title">⏱️ Log Time Block</h3>
-                                <p class="panel-sub">Record completed hours or split across categories with live sliders.</p>
-                            </div>
-                            <span class="tag-indigo">Primary Action</span>
-                        </div>
-
-                        <form id="taskLogForm" onsubmit="handleTaskSubmit(event)" class="stack-md">
-                            <div class="form-grid-2">
-                                <div>
-                                    <label class="form-label" for="logFromTime">From Time</label>
-                                    <input type="datetime-local" id="logFromTime" required class="form-input">
-                                </div>
-                                <div>
-                                    <label class="form-label" for="logToTime">To Time</label>
-                                    <input type="datetime-local" id="logToTime" required class="form-input">
-                                </div>
-                            </div>
-
-                            <div class="form-grid-2">
-                                <div>
-                                    <label class="form-label" for="logCategory">Primary Category</label>
-                                    <select id="logCategory" required class="form-select">
-                                        <!-- Populated dynamically -->
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="form-label" for="logSubcategory">Primary Subcategory</label>
-                                    <select id="logSubcategory" class="form-select">
-                                        <!-- Populated dynamically -->
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label class="form-label" for="logTitle">Task Title</label>
-                                <input type="text" id="logTitle" placeholder="e.g. Deep Work / Workout" required class="form-input">
-                            </div>
-
-                            <div>
-                                <label class="form-label" for="logNote">Task Description (Optional)</label>
-                                <textarea id="logNote" rows="2" placeholder="Details or notes..." class="form-input"></textarea>
-                            </div>
-
-                            <!-- Optional Split / Efficiency Toggle with Sliders -->
-                            <div class="split-container">
-                                <div class="split-header">
-                                    <label class="checkbox-label" for="enableSplitToggle">
-                                        <input type="checkbox" id="enableSplitToggle" onchange="toggleSplitSection(this)" class="form-checkbox">
-                                        <span>Split across multiple categories / Noise?</span>
-                                    </label>
-                                    <span class="split-hint">Dynamic allocation sliders</span>
-                                </div>
-
-                                <div id="splitSection" class="split-body hidden">
-                                    <div class="split-count-bar">
-                                        <span class="form-label-inline">Number of Category Splits:</span>
-                                        <select id="splitCountSelect" onchange="rebuildSplitRows()" class="form-select-sm">
-                                            <option value="1">2 Categories</option>
-                                            <option value="2">3 Categories</option>
-                                            <option value="3">4 Categories</option>
-                                        </select>
-                                    </div>
-
-                                    <div id="dynamicSplitRows" class="stack-sm">
-                                        <!-- Populated dynamically -->
-                                    </div>
-
-                                    <div class="split-footer">
-                                        <span>Unassigned / Noise Remainder:</span>
-                                        <span id="bufferRemainderLabel" class="remainder-val warning">100%</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="form-actions" style="gap: 0.5rem;">
-                                <button type="button" id="cancelLogBtn" onclick="cancelLogForm()" class="btn btn-secondary">Cancel</button>
-                                <button type="submit" class="btn btn-primary">Commit Time Block ✦</button>
-                            </div>
-                        </form>
-                    </div>
-
-                    <!-- Logged History -->
-                    <div class="panel">
-                        <div class="panel-header">
-                            <div>
-                                <h3 class="panel-title">📜 Logged History</h3>
-                                <p class="panel-sub">Latest entries first — scroll inside to inspect older logs.</p>
-                            </div>
-                            <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
-                        </div>
-
-                        <div class="history-scroll-box">
-                            <table class="history-table">
-                                <thead>
-                                    <tr>
-                                        <th>Category</th>
-                                        <th>Duration</th>
-                                        <th>From ➔ To</th>
-                                        <th>Task Title &amp; Description</th>
-                                        <th class="text-right">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="logsTableBody">
-                                    <!-- Populated dynamically -->
-                                </tbody>
-                            </table>
-
-                            <!-- Mobile Card View -->
-                            <div id="logsMobileListBody" class="mobile-history-list">
-                                <!-- Populated dynamically -->
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Right Column: Sticky Category Breakdown -->
-                <div class="stack-lg sticky-sidebar">
-                    <div class="panel">
-                        <div class="panel-header">
-                            <div>
-                                <h3 class="panel-title">📊 Category Breakdown</h3>
-                                <p class="panel-sub">Click any card to view subcategory distribution.</p>
-                            </div>
-                        </div>
-                        <div id="categoryBreakdownList" class="stack-sm">
-                            <!-- Populated dynamically -->
-                        </div>
-                    </div>
-                </div>
-
-            </div>
-        </section>
-
-        <!-- ================= TAB 2: ACTION TASKS & DEADLINES ================= -->
-        <section id="tab-tasks" class="tab-section hidden">
-
-            <!-- Today's Template Checklist Panel -->
+            <!-- 2. Today's Template Checklist Panel -->
             <div class="panel" id="todayChecklistPanel">
                 <div class="panel-header">
                     <div>
@@ -263,6 +79,129 @@
                     <!-- Populated dynamically -->
                 </div>
             </div>
+
+            <!-- 3. Task Logging Form -->
+            <div class="panel spotlight-panel" id="logSection">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">⏱️ Log Time Block</h3>
+                        <p class="panel-sub">Record completed hours or split across categories with live sliders.</p>
+                    </div>
+                    <span class="tag-indigo">Primary Action</span>
+                </div>
+
+                <form id="taskLogForm" onsubmit="handleTaskSubmit(event)" class="stack-md">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="logFromTime">From Time</label>
+                            <input type="datetime-local" id="logFromTime" required class="form-input">
+                        </div>
+                        <div>
+                            <label class="form-label" for="logToTime">To Time</label>
+                            <input type="datetime-local" id="logToTime" required class="form-input">
+                        </div>
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="logCategory">Primary Category</label>
+                            <select id="logCategory" required class="form-select">
+                                <!-- Populated dynamically -->
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="logSubcategory">Primary Subcategory</label>
+                            <select id="logSubcategory" class="form-select">
+                                <!-- Populated dynamically -->
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="form-label" for="logTitle">Task Title</label>
+                        <input type="text" id="logTitle" placeholder="e.g. Deep Work / Workout" required class="form-input">
+                    </div>
+
+                    <div>
+                        <label class="form-label" for="logNote">Task Description (Optional)</label>
+                        <textarea id="logNote" rows="2" placeholder="Details or notes..." class="form-input"></textarea>
+                    </div>
+
+                    <!-- Optional Split / Efficiency Toggle with Sliders -->
+                    <div class="split-container">
+                        <div class="split-header">
+                            <label class="checkbox-label" for="enableSplitToggle">
+                                <input type="checkbox" id="enableSplitToggle" onchange="toggleSplitSection(this)" class="form-checkbox">
+                                <span>Split across multiple categories / Noise?</span>
+                            </label>
+                            <span class="split-hint">Dynamic allocation sliders</span>
+                        </div>
+
+                        <div id="splitSection" class="split-body hidden">
+                            <div class="split-count-bar">
+                                <span class="form-label-inline">Number of Category Splits:</span>
+                                <select id="splitCountSelect" onchange="rebuildSplitRows()" class="form-select-sm">
+                                    <option value="1">2 Categories</option>
+                                    <option value="2">3 Categories</option>
+                                    <option value="3">4 Categories</option>
+                                </select>
+                            </div>
+
+                            <div id="dynamicSplitRows" class="stack-sm">
+                                <!-- Populated dynamically -->
+                            </div>
+
+                            <div class="split-footer">
+                                <span>Unassigned / Noise Remainder:</span>
+                                <span id="bufferRemainderLabel" class="remainder-val warning">100%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="form-actions" style="gap: 0.5rem;">
+                        <button type="button" id="cancelLogBtn" onclick="cancelLogForm()" class="btn btn-secondary">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Commit Time Block ✦</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 4. Logged History -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">📜 Logged History</h3>
+                        <p class="panel-sub">Latest entries first — scroll inside to inspect older logs.</p>
+                    </div>
+                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
+                </div>
+
+                <div class="history-scroll-box">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Duration</th>
+                                <th>From ➔ To</th>
+                                <th>Task Title &amp; Description</th>
+                                <th class="text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logsTableBody">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+
+                    <!-- Mobile Card View -->
+                    <div id="logsMobileListBody" class="mobile-history-list">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ================= TAB 2: ACTION TASKS & DEADLINES ================= -->
+        <section id="tab-tasks" class="tab-section hidden">
 
             <!-- Action Tasks Queue Panel -->
             <div class="panel">
@@ -351,20 +290,74 @@
                     <!-- Populated dynamically -->
                 </div>
             </div>
+
         </section>
 
-        <!-- ================= TAB 3: TENURE & CATEGORIES SETUP ================= -->
-        <section id="tab-setup" class="tab-section hidden">
-            <div class="setup-grid">
-                <!-- Tenure Setup Card -->
-                <div class="panel">
-                    <div class="panel-header">
-                        <div>
-                            <h3 class="panel-title">1. Define Tenure Period</h3>
-                            <p class="panel-sub">Set master start and end boundaries for your time pool.</p>
-                        </div>
+        <!-- ================= TAB 3: ANALYTICS, TENURE & CALENDAR ================= -->
+        <section id="tab-analytics" class="tab-section hidden">
+
+            <!-- 1. Top 4 KPI Metric Blocks -->
+            <div class="metric-grid">
+                <div class="metric-card metric-sky">
+                    <div class="metric-top">
+                        <span class="metric-label">Total Tenure</span>
+                        <span class="metric-emoji">🏛️</span>
                     </div>
-                    <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
+                    <div class="metric-value" id="statTotalHours">0 hrs</div>
+                    <div class="metric-sub" id="statTenureDates">Not set</div>
+                </div>
+
+                <div class="metric-card metric-emerald">
+                    <div class="metric-top">
+                        <span class="metric-label">Logged / Burned</span>
+                        <span class="metric-emoji">🔥</span>
+                    </div>
+                    <div class="metric-value" id="statBurnedHours">0 hrs</div>
+                    <div class="metric-sub" id="statBurnedPercent">0% of tenure</div>
+                </div>
+
+                <div class="metric-card metric-cyan">
+                    <div class="metric-top">
+                        <span class="metric-label">Available Balance</span>
+                        <span class="metric-emoji">⚡</span>
+                    </div>
+                    <div class="metric-value" id="statAvailableBalance">0 hrs</div>
+                    <div class="metric-sub">Remaining time</div>
+                </div>
+
+                <div class="metric-card metric-amber">
+                    <div class="metric-top">
+                        <span class="metric-label">Unassigned Reserve</span>
+                        <span class="metric-emoji">🛡️</span>
+                    </div>
+                    <div class="metric-value" id="statBufferHours">0 hrs</div>
+                    <div class="metric-sub">Buffer pool</div>
+                </div>
+            </div>
+
+            <!-- 2. Category Breakdown -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">📊 Category Breakdown</h3>
+                        <p class="panel-sub">Click any card to view subcategory distribution.</p>
+                    </div>
+                </div>
+                <div id="categoryBreakdownList" class="cards-grid-3">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+
+            <!-- 3. Define Tenure Period -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">1. Define Tenure Period</h3>
+                        <p class="panel-sub">Set master start and end boundaries for your time pool and calendar below.</p>
+                    </div>
+                </div>
+                <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
+                    <div class="form-grid-2">
                         <div>
                             <label class="form-label" for="startDate">Start Date &amp; Time</label>
                             <input type="datetime-local" id="startDate" required class="form-input">
@@ -373,88 +366,44 @@
                             <label class="form-label" for="endDate">End Date &amp; Time</label>
                             <input type="datetime-local" id="endDate" required class="form-input">
                         </div>
-                        <div class="form-actions">
-                            <button type="submit" class="btn btn-primary">Save Tenure</button>
-                        </div>
-                    </form>
-                </div>
-
-                <!-- Category Manager Card -->
-                <div class="panel">
-                    <div class="panel-header">
-                        <div>
-                            <h3 class="panel-title">2. Manage Categories</h3>
-                            <p class="panel-sub">Create life buckets with colour themes and subcategories.</p>
-                        </div>
                     </div>
-                    <form id="categoryForm" onsubmit="handleCategorySubmit(event)" class="stack-md">
-                        <div class="form-grid-2">
-                            <div>
-                                <label class="form-label" for="catName">Category Name</label>
-                                <input type="text" id="catName" placeholder="e.g. Sleep, Work, Exercise" required class="form-input">
-                            </div>
-                            <div>
-                                <label class="form-label" for="catColorHex">Color Theme</label>
-                                <div class="color-picker-row">
-                                    <input type="color" id="catColor" value="#9333ea" onchange="syncCatColorText(this.value)" class="color-swatch-input">
-                                    <input type="text" id="catColorHex" value="#9333ea" placeholder="#9333ea" oninput="syncCatColorPicker(this.value)" class="form-input font-mono">
-                                </div>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label class="form-label" for="catDesc">Category Description (Optional)</label>
-                            <textarea id="catDesc" rows="2" placeholder="What activities belong in this category..." class="form-input"></textarea>
-                        </div>
-
-                        <!-- Repeatable Subcategory Builder -->
-                        <div class="sub-panel stack-sm">
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">🗂️ Subcategories (Auto-includes General)</span>
-                                <button type="button" onclick="openSubcategoryEntryBox()" class="btn btn-secondary btn-sm">+ Add Subcategory</button>
-                            </div>
-
-                            <div id="catSubcategoryEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
-                                <div>
-                                    <label class="form-label" for="subCatNameInput">Subcategory Name</label>
-                                    <input type="text" id="subCatNameInput" placeholder="e.g. Exercise, Lunch, Upskilling" class="form-input">
-                                </div>
-                                <div class="btn-row" style="justify-content:flex-end;">
-                                    <button type="button" onclick="closeSubcategoryEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
-                                    <button type="button" id="saveSubCatBtn" onclick="saveDraftSubcategory()" class="btn btn-success btn-sm">Add Subcategory ✓</button>
-                                </div>
-                            </div>
-
-                            <div id="catDraftSubcategoriesList" class="stack-sm">
-                                <!-- Populated dynamically -->
-                            </div>
-                        </div>
-
-                        <div class="form-actions">
-                            <button type="submit" class="btn btn-primary">Add Category</button>
-                        </div>
-                    </form>
-                </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Tenure</button>
+                    </div>
+                </form>
             </div>
 
-            <!-- Configured Categories -->
+            <!-- 4. Calendar Day Mapper -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
-                        <h3 class="panel-title">Configured Categories</h3>
-                        <p class="panel-sub">Budgets automatically calculate from your mapped schedule templates.</p>
+                        <h3 class="panel-title">2. Calendar Day Mapper</h3>
+                        <p class="panel-sub">Click dates to select, then assign a schedule template below.</p>
+                    </div>
+                    <div class="btn-row">
+                        <button onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
+                        <button onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
                     </div>
                 </div>
-                <div id="categoryListContainer" class="cards-grid-3">
-                    <!-- Populated dynamically -->
+
+                <div id="assignmentBar" class="assignment-bar">
+                    <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
+                    <div class="btn-row" id="assignButtonsContainer">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <div id="calendarGridView" class="calendar-scroll-box">
+                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>
                 </div>
             </div>
+
         </section>
 
-        <!-- ================= TAB 4: SCHEDULE TEMPLATES & CALENDAR MAPPER ================= -->
+        <!-- ================= TAB 4: SETUP (TEMPLATES & CATEGORIES) ================= -->
         <section id="tab-templates" class="tab-section hidden">
 
-            <!-- Top Row: Balanced 2-Column Builders -->
+            <!-- Top Row: Balanced 2-Column Schedule Builders -->
             <div class="schedules-builder-grid">
 
                 <!-- Left Column: Create Template + Saved Templates List -->
@@ -615,28 +564,73 @@
 
             </div>
 
-            <!-- Bottom Full-Width Panel: Calendar Day Mapper -->
+            <!-- Category Manager Card -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
-                        <h3 class="panel-title">3. Calendar Day Mapper</h3>
-                        <p class="panel-sub">Click dates to select, then assign a schedule template below.</p>
-                    </div>
-                    <div class="btn-row">
-                        <button onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
-                        <button onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
+                        <h3 class="panel-title">3. Manage Categories</h3>
+                        <p class="panel-sub">Create life buckets with colour themes and subcategories.</p>
                     </div>
                 </div>
+                <form id="categoryForm" onsubmit="handleCategorySubmit(event)" class="stack-md">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="catName">Category Name</label>
+                            <input type="text" id="catName" placeholder="e.g. Sleep, Work, Exercise" required class="form-input">
+                        </div>
+                        <div>
+                            <label class="form-label" for="catColorHex">Color Theme</label>
+                            <div class="color-picker-row">
+                                <input type="color" id="catColor" value="#9333ea" onchange="syncCatColorText(this.value)" class="color-swatch-input">
+                                <input type="text" id="catColorHex" value="#9333ea" placeholder="#9333ea" oninput="syncCatColorPicker(this.value)" class="form-input font-mono">
+                            </div>
+                        </div>
+                    </div>
 
-                <div id="assignmentBar" class="assignment-bar">
-                    <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
-                    <div class="btn-row" id="assignButtonsContainer">
-                        <!-- Populated dynamically -->
+                    <div>
+                        <label class="form-label" for="catDesc">Category Description (Optional)</label>
+                        <textarea id="catDesc" rows="2" placeholder="What activities belong in this category..." class="form-input"></textarea>
+                    </div>
+
+                    <!-- Repeatable Subcategory Builder -->
+                    <div class="sub-panel stack-sm">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                            <span class="form-label" style="margin-bottom:0;">🗂️ Subcategories (Auto-includes General)</span>
+                            <button type="button" onclick="openSubcategoryEntryBox()" class="btn btn-secondary btn-sm">+ Add Subcategory</button>
+                        </div>
+
+                        <div id="catSubcategoryEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                            <div>
+                                <label class="form-label" for="subCatNameInput">Subcategory Name</label>
+                                <input type="text" id="subCatNameInput" placeholder="e.g. Exercise, Lunch, Upskilling" class="form-input">
+                            </div>
+                            <div class="btn-row" style="justify-content:flex-end;">
+                                <button type="button" onclick="closeSubcategoryEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
+                                <button type="button" id="saveSubCatBtn" onclick="saveDraftSubcategory()" class="btn btn-success btn-sm">Add Subcategory ✓</button>
+                            </div>
+                        </div>
+
+                        <div id="catDraftSubcategoriesList" class="stack-sm">
+                            <!-- Populated dynamically -->
+                        </div>
+                    </div>
+
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Add Category</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Configured Categories -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">Configured Categories</h3>
+                        <p class="panel-sub">Budgets automatically calculate from your mapped schedule templates.</p>
                     </div>
                 </div>
-
-                <div id="calendarGridView" class="calendar-scroll-box">
-                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in the setup tab first.</p>
+                <div id="categoryListContainer" class="cards-grid-3">
+                    <!-- Populated dynamically -->
                 </div>
             </div>
 
@@ -724,8 +718,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=2"></script>
-    <script src="render.js?v=2"></script>
-    <script src="handlers.js?v=2"></script>
+    <script src="state.js?v=3"></script>
+    <script src="render.js?v=3"></script>
+    <script src="handlers.js?v=3"></script>
 </body>
 </html>

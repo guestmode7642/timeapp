@@ -1433,8 +1433,15 @@ function renderTodayChecklists() {
 // CATEGORY SUBCATEGORY BREAKDOWN MODAL (SVG DONUT CHART + HORIZONTAL BARS)
 // ==========================================================================
 
+// ==========================================================================
+// CATEGORY SUBCATEGORY BREAKDOWN MODAL (INTERACTIVE SVG DONUT + DETAIL BOX)
+// ==========================================================================
+
 let activeBreakdownModalCatId = null;
 let activeModalPieMode = 'logged'; // 'logged' | 'planned'
+let hoveredPieSubId = null;
+let pinnedPieSubId = null;
+let activePieModalState = null;
 
 const SUB_PIE_PALETTE = [
     '#22d3ee', '#a855f7', '#10b981', '#f59e0b',
@@ -1443,8 +1450,38 @@ const SUB_PIE_PALETTE = [
     '#06b6d4', '#fb7185'
 ];
 
+function escapePieHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function polarToCartesian(cx, cy, radius, angleInDegrees) {
+    const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0;
+    return {
+        x: cx + (radius * Math.cos(angleInRadians)),
+        y: cy + (radius * Math.sin(angleInRadians))
+    };
+}
+
+function describeSvgArc(cx, cy, radius, startAngle, endAngle) {
+    const sweep = endAngle - startAngle;
+    if (sweep >= 359.99) {
+        return `M ${cx} ${(cy - radius).toFixed(2)} A ${radius} ${radius} 0 1 1 ${cx} ${(cy + radius).toFixed(2)} A ${radius} ${radius} 0 1 1 ${cx} ${(cy - radius).toFixed(2)}`;
+    }
+    const start = polarToCartesian(cx, cy, radius, startAngle);
+    const end = polarToCartesian(cx, cy, radius, endAngle);
+    const largeArcFlag = sweep > 180 ? 1 : 0;
+    return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
 function openCategoryBreakdownModal(catId) {
     activeBreakdownModalCatId = catId;
+    hoveredPieSubId = null;
+    pinnedPieSubId = null;
     const modal = document.getElementById('categoryBreakdownModal');
     if (!modal) return;
     modal.classList.remove('hidden');
@@ -1453,6 +1490,9 @@ function openCategoryBreakdownModal(catId) {
 
 function closeCategoryBreakdownModal() {
     activeBreakdownModalCatId = null;
+    hoveredPieSubId = null;
+    pinnedPieSubId = null;
+    activePieModalState = null;
     const modal = document.getElementById('categoryBreakdownModal');
     if (modal) modal.classList.add('hidden');
 }
@@ -1465,7 +1505,156 @@ function handleModalBackdropClick(e) {
 
 function switchModalPieMode(mode) {
     activeModalPieMode = mode;
+    hoveredPieSubId = null;
+    pinnedPieSubId = null;
     renderCategoryBreakdownModalContent();
+}
+
+function clearPieSliceSelection() {
+    hoveredPieSubId = null;
+    pinnedPieSubId = null;
+    updatePieSelectionUI();
+}
+
+function updatePieSelectionUI(scrollToBar = false) {
+    if (!activePieModalState) return;
+    const { cat, subItems, chartTotal, mode } = activePieModalState;
+    const activeId = hoveredPieSubId || pinnedPieSubId;
+    const activeItem = activeId ? subItems.find(i => i.id === activeId) : null;
+
+    // 1. Update SVG slice highlight, thickness, glow & dimming
+    document.querySelectorAll('#modalPieChartContainer .pie-slice-arc').forEach(pathEl => {
+        const subId = pathEl.dataset.subId;
+        const isMatch = activeItem && subId === activeItem.id;
+        pathEl.classList.toggle('is-active', Boolean(isMatch));
+        pathEl.classList.toggle('is-dimmed', Boolean(activeItem && !isMatch));
+        pathEl.style.filter = isMatch ? `drop-shadow(0 0 7px ${activeItem.color})` : 'none';
+    });
+
+    // 2. Update Donut Centre Readout
+    const centerLabel = document.getElementById('modalPieCenterLabel');
+    if (centerLabel) {
+        if (activeItem) {
+            const activeVal = Math.max(0, mode === 'logged' ? activeItem.logged : activeItem.planned);
+            const sharePct = chartTotal > 0 ? ((activeVal / chartTotal) * 100).toFixed(1) : '0.0';
+            centerLabel.innerHTML = `
+                <span class="pie-center-sub" style="color:${activeItem.color};" title="${escapePieHtml(activeItem.name)}">${escapePieHtml(activeItem.name)}</span>
+                <span class="font-mono pie-center-val">${formatHours(activeVal)}</span>
+                <span class="font-mono pie-center-pct">${sharePct}% ${mode}</span>
+            `;
+        } else {
+            centerLabel.innerHTML = `
+                <span class="pie-center-sub">${mode === 'logged' ? 'Total Logged' : 'Total Planned'}</span>
+                <span class="font-mono pie-center-val">${formatHours(chartTotal)}</span>
+            `;
+        }
+    }
+
+    // 3. Update Live Slice Details Box
+    const detailBox = document.getElementById('modalPieDetailBox');
+    if (detailBox) {
+        if (activeItem) {
+            const activeVal = Math.max(0, mode === 'logged' ? activeItem.logged : activeItem.planned);
+            const sharePct = chartTotal > 0 ? ((activeVal / chartTotal) * 100).toFixed(1) : '0.0';
+            const diffHours = activeItem.planned - activeItem.logged;
+            const diffMins = Math.round(diffHours * 60);
+
+            let statusText = 'No hours allotted or logged yet.';
+            if (activeItem.planned <= 0 && activeItem.logged > 0) {
+                statusText = `Unplanned time: ${formatHours(activeItem.logged)} logged outside schedule.`;
+            } else if (diffMins > 0) {
+                statusText = `${formatHours(diffHours)} remaining out of ${formatHours(activeItem.planned)} allotted.`;
+            } else if (diffMins < 0) {
+                statusText = `Over allotted budget by ${formatHours(Math.abs(diffHours))}.`;
+            } else if (activeItem.planned > 0) {
+                statusText = 'Allotted budget fully logged ✓';
+            }
+
+            detailBox.classList.add('has-selection');
+            detailBox.style.setProperty('--slice-accent', activeItem.color);
+            detailBox.innerHTML = `
+                <div class="pie-detail-header">
+                    <div class="pie-detail-title">
+                        <span class="color-dot" style="background-color:${activeItem.color}; flex-shrink:0;"></span>
+                        <span>
+                            <span class="pie-detail-cat-prefix">${escapePieHtml(cat.name)} ➔ </span>${escapePieHtml(activeItem.name)}
+                        </span>
+                    </div>
+                    ${pinnedPieSubId ? `<button type="button" onclick="clearPieSliceSelection()" class="btn btn-secondary btn-sm" style="padding:0.15rem 0.45rem; font-size:0.7rem;">Reset</button>` : ''}
+                </div>
+                <div class="pie-detail-stats">
+                    <div class="pie-detail-stat">
+                        <span class="pie-detail-stat-label">Logged</span>
+                        <span class="font-mono pie-detail-stat-value">${formatHours(activeItem.logged)}</span>
+                    </div>
+                    <div class="pie-detail-stat">
+                        <span class="pie-detail-stat-label">Allotted</span>
+                        <span class="font-mono pie-detail-stat-value">${formatHours(activeItem.planned)}</span>
+                    </div>
+                    <div class="pie-detail-stat">
+                        <span class="pie-detail-stat-label">${mode === 'logged' ? 'Logged Share' : 'Planned Share'}</span>
+                        <span class="font-mono pie-detail-stat-value" style="color:${activeItem.color};">${sharePct}%</span>
+                    </div>
+                </div>
+                <div class="pie-detail-status">${statusText}</div>
+            `;
+        } else {
+            detailBox.classList.remove('has-selection');
+            detailBox.style.setProperty('--slice-accent', cat.color);
+            detailBox.innerHTML = `
+                <div class="pie-detail-hint">
+                    Hover or tap any coloured slice (or legend item) to see its <strong>Category ➔ Subcategory</strong>, <strong>Allotted</strong>, and <strong>Logged</strong> time.
+                </div>
+            `;
+        }
+    }
+
+    // 4. Sync Legend Highlight
+    document.querySelectorAll('#modalPieLegend .pie-legend-item').forEach(legEl => {
+        const subId = legEl.dataset.subId;
+        const isMatch = activeItem && subId === activeItem.id;
+        legEl.classList.toggle('is-active', Boolean(isMatch));
+        legEl.classList.toggle('is-dimmed', Boolean(activeItem && !isMatch));
+    });
+
+    // 5. Sync Right-Side Subcategory Progress Bars
+    let activeBarEl = null;
+    document.querySelectorAll('#modalSubcategoryBarsList .breakdown-card').forEach(barEl => {
+        const subId = barEl.dataset.subId;
+        const isMatch = activeItem && subId === activeItem.id;
+        barEl.classList.toggle('is-active', Boolean(isMatch));
+        barEl.classList.toggle('is-dimmed', Boolean(activeItem && !isMatch));
+        if (isMatch) activeBarEl = barEl;
+    });
+
+    if (scrollToBar && activeBarEl) {
+        activeBarEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function bindPieInteractiveHandlers(el, subId, scrollBarOnClick = false) {
+    el.addEventListener('mouseenter', () => {
+        hoveredPieSubId = subId;
+        updatePieSelectionUI(false);
+    });
+    el.addEventListener('mouseleave', () => {
+        if (hoveredPieSubId === subId) {
+            hoveredPieSubId = null;
+            updatePieSelectionUI(false);
+        }
+    });
+    el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (pinnedPieSubId === subId) {
+            pinnedPieSubId = null;
+            hoveredPieSubId = null;
+            updatePieSelectionUI(false);
+        } else {
+            pinnedPieSubId = subId;
+            hoveredPieSubId = null;
+            updatePieSelectionUI(scrollBarOnClick);
+        }
+    });
 }
 
 function renderCategoryBreakdownModalContent() {
@@ -1541,61 +1730,84 @@ function renderCategoryBreakdownModalContent() {
     legendContainer.innerHTML = '';
     barsContainer.innerHTML = '';
 
+    // Auto-create detail box if not yet added in index.html
+    let detailBox = document.getElementById('modalPieDetailBox');
+    if (!detailBox && pieContainer.parentElement) {
+        detailBox = document.createElement('div');
+        detailBox.id = 'modalPieDetailBox';
+        detailBox.className = 'pie-detail-box';
+        pieContainer.insertAdjacentElement('afterend', detailBox);
+    }
+
     const subItems = subs.map((sub, idx) => {
         const logged = subLoggedMap[sub.id] || 0;
         const planned = subBudgetsMap[sub.id] || 0;
         const color = idx === 0 ? cat.color : SUB_PIE_PALETTE[idx % SUB_PIE_PALETTE.length];
-        return {
-            ...sub,
-            logged,
-            planned,
-            color
-        };
+        return { ...sub, logged, planned, color };
     });
 
     const chartTotal = activeModalPieMode === 'logged' ? totalCatLogged : Math.max(0, totalCatBudget);
+    const cx = 105;
+    const cy = 105;
     const radius = 76;
-    const circumference = 2 * Math.PI * radius;
+
+    activePieModalState = { cat, subItems, chartTotal, mode: activeModalPieMode };
 
     if (chartTotal <= 0.001) {
         pieContainer.innerHTML = `
             <svg width="210" height="210" viewBox="0 0 210 210">
-                <circle cx="105" cy="105" r="${radius}" fill="transparent" stroke="#1e293b" stroke-width="24"></circle>
+                <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="#1e293b" stroke-width="24"></circle>
             </svg>
-            <div class="pie-center-label">
-                <span style="font-size:0.78rem; color:var(--text-muted); text-transform:uppercase; font-weight:800;">${activeModalPieMode}</span>
-                <span class="font-mono" style="font-size:1.15rem; font-weight:800; color:#fff;">0 hrs</span>
+            <div id="modalPieCenterLabel" class="pie-center-label">
+                <span class="pie-center-sub">${activeModalPieMode}</span>
+                <span class="font-mono pie-center-val">0 hrs</span>
             </div>
         `;
     } else {
-        let cumulativePct = 0;
-        const circlesHtml = subItems.map(item => {
+        const visibleSlices = subItems.filter(item => {
             const val = Math.max(0, activeModalPieMode === 'logged' ? item.logged : item.planned);
-            if (val <= 0) return '';
-            const pct = val / chartTotal;
-            const dashLength = pct * circumference;
-            const dashOffset = -cumulativePct * circumference;
-            cumulativePct += pct;
+            return val > 0.0001;
+        });
 
-            return `<circle cx="105" cy="105" r="${radius}" fill="transparent"
-                        stroke="${item.color}" stroke-width="24"
-                        stroke-dasharray="${dashLength} ${circumference}"
-                        stroke-dashoffset="${dashOffset}"
-                        transform="rotate(-90 105 105)" />`;
+        let cumulativeAngle = 0;
+        const pathsHtml = visibleSlices.map(item => {
+            const val = Math.max(0, activeModalPieMode === 'logged' ? item.logged : item.planned);
+            const sweepAngle = (val / chartTotal) * 360;
+            const startAngle = cumulativeAngle;
+            const endAngle = cumulativeAngle + sweepAngle;
+            cumulativeAngle = endAngle;
+
+            // Leave a thin 0.8-deg crisp gap when multiple slices exist
+            const hasGap = visibleSlices.length > 1 && sweepAngle > 2.2;
+            const drawStart = hasGap ? startAngle + 0.4 : startAngle;
+            const drawEnd = hasGap ? endAngle - 0.4 : endAngle;
+            const d = describeSvgArc(cx, cy, radius, drawStart, drawEnd);
+
+            return `<path class="pie-slice-arc" data-sub-id="${item.id}" d="${d}"
+                        fill="none" stroke="${item.color}" stroke-width="24"
+                        pointer-events="stroke" />`;
         }).join('');
 
         pieContainer.innerHTML = `
-            <svg width="210" height="210" viewBox="0 0 210 210">
-                <circle cx="105" cy="105" r="${radius}" fill="transparent" stroke="#161d31" stroke-width="24"></circle>
-                ${circlesHtml}
+            <svg id="modalPieSvg" width="210" height="210" viewBox="0 0 210 210">
+                <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="#161d31" stroke-width="24"></circle>
+                ${pathsHtml}
             </svg>
-            <div class="pie-center-label">
-                <span style="font-size:0.76rem; color:var(--text-muted); text-transform:uppercase; font-weight:800;">
-                    ${activeModalPieMode === 'logged' ? 'Total Logged' : 'Total Planned'}
-                </span>
-                <span class="font-mono" style="font-size:1.2rem; font-weight:800; color:#fff;">${formatHours(chartTotal)}</span>
-            </div>
+            <div id="modalPieCenterLabel" class="pie-center-label"></div>
         `;
+
+        // Clicking empty donut area clears any pinned slice
+        const svgEl = document.getElementById('modalPieSvg');
+        if (svgEl) {
+            svgEl.addEventListener('click', () => {
+                if (pinnedPieSubId) clearPieSliceSelection();
+            });
+        }
+
+        // Attach hover & tap/click handlers to every SVG slice
+        pieContainer.querySelectorAll('.pie-slice-arc').forEach(pathEl => {
+            bindPieInteractiveHandlers(pathEl, pathEl.dataset.subId, true);
+        });
     }
 
     subItems.forEach(item => {
@@ -1604,13 +1816,16 @@ function renderCategoryBreakdownModalContent() {
 
         const leg = document.createElement('div');
         leg.className = 'pie-legend-item';
+        leg.dataset.subId = item.id;
+        leg.style.setProperty('--item-accent', item.color);
         leg.innerHTML = `
             <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
                 <span class="color-dot" style="background-color:${item.color}; width:0.7rem; height:0.7rem;"></span>
-                <span style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${item.name}</span>
+                <span style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapePieHtml(item.name)}</span>
             </div>
             <span class="font-mono" style="color:var(--text-secondary); font-weight:700;">${sharePct}%</span>
         `;
+        bindPieInteractiveHandlers(leg, item.id, true);
         legendContainer.appendChild(leg);
 
         let barPct = item.planned > 0 ? Math.min(100, (item.logged / item.planned) * 100) : (item.logged > 0 ? 100 : 0);
@@ -1618,12 +1833,13 @@ function renderCategoryBreakdownModalContent() {
 
         const barCard = document.createElement('div');
         barCard.className = 'breakdown-card';
+        barCard.dataset.subId = item.id;
         barCard.style.setProperty('--item-accent', item.color);
         barCard.innerHTML = `
             <div class="breakdown-top">
                 <span class="breakdown-name-group">
                     <span class="color-dot" style="background-color: ${item.color}"></span>
-                    <span>${item.name}</span>
+                    <span>${escapePieHtml(item.name)}</span>
                 </span>
                 <span class="font-mono breakdown-hours">
                     ${formatHours(item.logged)} / ${formatHours(item.planned)}
@@ -1633,6 +1849,9 @@ function renderCategoryBreakdownModalContent() {
                 <div class="progress-fill" style="width: ${barPct}%; background-color: ${item.color}"></div>
             </div>
         `;
+        bindPieInteractiveHandlers(barCard, item.id, false);
         barsContainer.appendChild(barCard);
     });
+
+    updatePieSelectionUI(false);
 }

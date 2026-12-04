@@ -1929,3 +1929,183 @@ textarea.form-input {
 .calendar-day-tile.is-past {
     opacity: 0.72;
 }
+/* ==========================================================================
+   INTERACTIVE PIE / DONUT CHART SLICES & DETAIL INSPECTOR
+   ========================================================================== */
+
+.pie-chart-wrap {
+    position: relative;
+    width: 210px;
+    height: 210px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pie-center-label {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 2.3rem;
+    gap: 0.15rem;
+}
+
+.pie-center-sub {
+    font-size: 0.72rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted);
+    max-width: 118px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pie-center-val {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.15;
+}
+
+.pie-center-pct {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.pie-slice-arc {
+    cursor: pointer;
+    transition: stroke-width 0.18s ease, opacity 0.18s ease, filter 0.18s ease;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.pie-slice-arc.is-active {
+    stroke-width: 31;
+}
+
+.pie-slice-arc.is-dimmed {
+    opacity: 0.26;
+}
+
+.pie-detail-box {
+    width: 100%;
+    border-radius: 0.8rem;
+    padding: 0.75rem 0.9rem;
+    background: rgba(9, 13, 24, 0.72);
+    border: 1px solid var(--border-subtle);
+    border-left: 3.5px solid var(--slice-accent, var(--border-default));
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
+.pie-detail-box.has-selection {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(9, 13, 24, 0.92));
+    box-shadow: 0 0 20px -8px var(--slice-accent, rgba(34, 211, 238, 0.45));
+}
+
+.pie-detail-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.55rem;
+}
+
+.pie-detail-title {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.3;
+    word-break: break-word;
+}
+
+.pie-detail-cat-prefix {
+    color: var(--text-muted);
+    font-weight: 600;
+}
+
+.pie-detail-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.45rem;
+}
+
+.pie-detail-stat {
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+    border-radius: 0.55rem;
+    padding: 0.4rem 0.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+}
+
+.pie-detail-stat-label {
+    font-size: 0.66rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    font-weight: 700;
+}
+
+.pie-detail-stat-value {
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.pie-detail-status {
+    margin-top: 0.45rem;
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.pie-detail-hint {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    text-align: center;
+    line-height: 1.4;
+}
+
+.pie-legend-item {
+    cursor: pointer;
+    padding: 0.35rem 0.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid transparent;
+    transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+
+.pie-legend-item:hover,
+.pie-legend-item.is-active {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--item-accent, rgba(148, 163, 184, 0.35));
+}
+
+.pie-legend-item.is-dimmed {
+    opacity: 0.42;
+}
+
+#modalSubcategoryBarsList .breakdown-card {
+    cursor: pointer;
+    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+
+#modalSubcategoryBarsList .breakdown-card.is-active {
+    border-color: var(--item-accent, #22d3ee);
+    box-shadow: 0 0 18px -5px var(--item-accent, #22d3ee);
+    transform: translateX(2px);
+}
+
+#modalSubcategoryBarsList .breakdown-card.is-dimmed {
+    opacity: 0.42;
+}

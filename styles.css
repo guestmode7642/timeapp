@@ -2119,3 +2119,119 @@ textarea.form-input {
 #modalSubcategoryBarsList .breakdown-card.is-dimmed {
     opacity: 0.42;
 }
+/* ==========================================================================
+   TOP-4 CHECKLIST CARD FOOTER & FULL CHECKLIST MODAL
+   ========================================================================== */
+
+.checklist-more-btn {
+    width: 100%;
+    margin-top: 0.55rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: 0.6rem;
+    border: 1px dashed rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.45);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.checklist-more-btn:hover {
+    background: rgba(34, 211, 238, 0.12);
+    border-color: var(--accent-cyan);
+    color: #fff;
+}
+
+.checklist-done-banner {
+    padding: 0.75rem;
+    border-radius: 0.65rem;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    color: #6ee7b7;
+    font-size: 0.8rem;
+    font-weight: 700;
+    text-align: center;
+}
+
+.checklist-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+}
+
+.checklist-filter-btn {
+    padding: 0.35rem 0.75rem;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(15, 23, 42, 0.6);
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.checklist-filter-btn.active {
+    background: rgba(34, 211, 238, 0.18);
+    border-color: var(--accent-cyan);
+    color: #fff;
+}
+
+/* ==========================================================================
+   SMOOTH DRAG-AND-DROP REORDERING & HAPTIC HANDLE
+   ========================================================================== */
+
+.sortable-item {
+    position: relative;
+    transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.2s ease, opacity 0.2s ease;
+    will-change: transform;
+}
+
+.sortable-item.is-dragging {
+    z-index: 40;
+    transform: scale(1.02);
+    opacity: 0.94;
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.75), 0 0 24px rgba(34, 211, 238, 0.45) !important;
+    border-color: var(--accent-cyan) !important;
+}
+
+.drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.25rem 0.35rem;
+    border-radius: 0.45rem;
+    color: var(--text-muted);
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+    transition: color 0.15s ease, background 0.15s ease;
+    flex-shrink: 0;
+}
+
+.drag-handle:hover,
+.sortable-item.is-dragging .drag-handle {
+    color: var(--accent-cyan);
+    background: rgba(34, 211, 238, 0.14);
+}
+
+.drag-handle:active {
+    cursor: grabbing;
+}
+
+.sortable-index {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 800;
+    color: var(--accent-cyan);
+    min-width: 1.35rem;
+    display: inline-block;
+}

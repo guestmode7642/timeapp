@@ -681,7 +681,35 @@
                 </div>
             </div>
         </div>
+<!-- ================= FULL BLOCK CHECKLIST MODAL ================= -->
+        <div id="blockChecklistModal" class="modal-backdrop hidden" onclick="handleChecklistModalBackdropClick(event)">
+            <div class="modal-card" style="max-width: 620px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                            <span id="chkModalDot" class="color-dot"></span>
+                            <h3 class="panel-title" id="chkModalTitle">Block Checklist</h3>
+                            <span id="chkModalLivePill" class="live-pill hidden">● LIVE NOW</span>
+                            <span class="counter-pill" id="chkModalProgressBadge">0 / 0 Done</span>
+                        </div>
+                        <p class="panel-sub font-mono" id="chkModalSub" style="margin-top:0.2rem;"></p>
+                    </div>
+                    <button type="button" onclick="closeBlockChecklistModal()" class="btn-icon-delete">✕</button>
+                </div>
 
+                <!-- Filter Tabs: All / Pending / Done -->
+                <div class="checklist-filter-bar">
+                    <button type="button" id="chkFilterAllBtn" onclick="switchChecklistModalFilter('all')" class="checklist-filter-btn active">All (0)</button>
+                    <button type="button" id="chkFilterPendingBtn" onclick="switchChecklistModalFilter('pending')" class="checklist-filter-btn">Pending (0)</button>
+                    <button type="button" id="chkFilterDoneBtn" onclick="switchChecklistModalFilter('done')" class="checklist-filter-btn">Done (0)</button>
+                </div>
+
+                <!-- Scrollable & Reorderable Full Checklist -->
+                <div id="modalChecklistItemsList" class="stack-sm" style="max-height: 55vh; overflow-y: auto; padding-right: 0.25rem;">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+        </div>
         <!-- ================= USER AUTH MODAL (SHOWN ONLY IF LOGGED OUT) ================= -->
         <div id="authModal" class="modal-backdrop hidden">
             <div class="modal-card" style="max-width: 440px;">

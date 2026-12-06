@@ -1404,3 +1404,219 @@ document.addEventListener('visibilitychange', () => {
         pullFromCloud();
     }
 });
+// ==========================================================================
+// FULL BLOCK CHECKLIST MODAL HANDLERS
+// ==========================================================================
+
+let activeChecklistModalState = null; // { tplId, blockId, filter: 'all' | 'pending' | 'done' }
+
+function openBlockChecklistModal(tplId, blockId, initialFilter = 'all') {
+    activeChecklistModalState = { tplId, blockId, filter: initialFilter };
+    const modal = document.getElementById('blockChecklistModal');
+    if (modal) modal.classList.remove('hidden');
+    renderBlockChecklistModalContent();
+}
+
+function closeBlockChecklistModal() {
+    activeChecklistModalState = null;
+    const modal = document.getElementById('blockChecklistModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function switchChecklistModalFilter(filter) {
+    if (!activeChecklistModalState) return;
+    activeChecklistModalState.filter = filter;
+    renderBlockChecklistModalContent();
+}
+
+function handleChecklistModalBackdropClick(event) {
+    if (event.target && event.target.id === 'blockChecklistModal') {
+        closeBlockChecklistModal();
+    }
+}
+
+function editChecklistItemFromModal(tplId, blockId, chkId) {
+    closeBlockChecklistModal();
+    jumpToEditChecklistItem(tplId, blockId, chkId);
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && activeChecklistModalState) {
+        closeBlockChecklistModal();
+    }
+});
+// ==========================================================================
+// UNIVERSAL DRAG-AND-DROP ENGINE WITH FLIP ANIMATION & HAPTIC VIBRATION
+// ==========================================================================
+
+function triggerHaptic(pattern = 12) {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try { navigator.vibrate(pattern); } catch (e) {}
+    }
+}
+
+function reorderArrayBySubsetIds(fullArray, orderedSubsetIds) {
+    if (!Array.isArray(fullArray)) return [];
+    const idSet = new Set(orderedSubsetIds);
+    const idToItem = new Map(fullArray.map(item => [item.id, item]));
+    const reorderedSubset = orderedSubsetIds.map(id => idToItem.get(id)).filter(Boolean);
+    let subsetIdx = 0;
+    return fullArray.map(item => idSet.has(item.id) ? reorderedSubset[subsetIdx++] : item);
+}
+
+function updateContainerNumbersLive(container) {
+    if (!container) return;
+    const items = container.querySelectorAll(':scope > .sortable-item');
+    items.forEach((el, idx) => {
+        const badge = el.querySelector('.sortable-index');
+        if (badge) badge.innerText = `${idx + 1}.`;
+    });
+}
+
+function animateSortableSwap(container, mutateDomFn) {
+    const items = Array.from(container.querySelectorAll(':scope > .sortable-item'));
+    const firstRects = new Map(items.map(el => [el, el.getBoundingClientRect()]));
+
+    mutateDomFn();
+
+    items.forEach(el => {
+        const first = firstRects.get(el);
+        const last = el.getBoundingClientRect();
+        const dx = first.left - last.left;
+        const dy = first.top - last.top;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+            el.style.transition = 'none';
+            el.style.transform = `translate(${dx}px, ${dy}px)`;
+            void el.offsetHeight;
+            el.style.transition = 'transform 220ms cubic-bezier(0.2, 0, 0, 1)';
+            el.style.transform = '';
+        }
+    });
+}
+
+function applyNewSortableOrder(containerId, orderedIds) {
+    if (!orderedIds || orderedIds.length === 0) return;
+
+    if (containerId === 'categoryListContainer' || containerId === 'categoryBreakdownList') {
+        appData.categories = reorderArrayBySubsetIds(appData.categories, orderedIds);
+        saveData();
+    } else if (containerId === 'templateListContainer') {
+        appData.templates = reorderArrayBySubsetIds(appData.templates, orderedIds);
+        saveData();
+        renderCalendarMatrix();
+    } else if (containerId === 'catDraftSubcategoriesList') {
+        currentCategoryDraftSubcategories = reorderArrayBySubsetIds(currentCategoryDraftSubcategories, orderedIds);
+        renderCategoryDraftSubcategories();
+    } else if (containerId === 'blockDraftChecklistContainer') {
+        currentBlockDraftChecklist = reorderArrayBySubsetIds(currentBlockDraftChecklist, orderedIds);
+        renderBlockDraftChecklist();
+    } else if (containerId === 'modalSubcategoryBarsList' && activeBreakdownModalCatId) {
+        const cat = appData.categories.find(c => c.id === activeBreakdownModalCatId);
+        if (cat && Array.isArray(cat.subcategories)) {
+            cat.subcategories = reorderArrayBySubsetIds(cat.subcategories, orderedIds);
+            saveData();
+        }
+    } else if (containerId === 'modalChecklistItemsList' && activeChecklistModalState) {
+        const tpl = appData.templates.find(t => t.id === activeChecklistModalState.tplId);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === activeChecklistModalState.blockId) : null;
+        if (block && Array.isArray(block.checklist)) {
+            block.checklist = reorderArrayBySubsetIds(block.checklist, orderedIds);
+            saveData();
+        }
+    }
+}
+
+(function initSortableDragEngine() {
+    let dragState = null;
+
+    document.addEventListener('pointerdown', e => {
+        const handle = e.target.closest('.drag-handle');
+        if (!handle) return;
+
+        const item = handle.closest('.sortable-item');
+        const container = item ? item.parentElement : null;
+        if (!item || !container) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+
+        item.classList.add('is-dragging');
+        triggerHaptic(18);
+
+        dragState = {
+            pointerId: e.pointerId,
+            item,
+            container,
+            lastSwapTime: 0,
+            initialOrder: Array.from(container.querySelectorAll(':scope > .sortable-item')).map(el => el.dataset.id).join(',')
+        };
+    });
+
+    document.addEventListener('pointermove', e => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        e.preventDefault();
+
+        const { item, container } = dragState;
+        const now = Date.now();
+        if (now - dragState.lastSwapTime < 110) return;
+
+        // Auto-scroll when dragging near top/bottom edges
+        const edgeThreshold = 55;
+        if (container.scrollHeight > container.clientHeight) {
+            const cRect = container.getBoundingClientRect();
+            if (e.clientY - cRect.top < edgeThreshold) container.scrollTop -= 8;
+            else if (cRect.bottom - e.clientY < edgeThreshold) container.scrollTop += 8;
+        } else {
+            if (e.clientY < edgeThreshold) window.scrollBy(0, -10);
+            else if (window.innerHeight - e.clientY < edgeThreshold) window.scrollBy(0, 10);
+        }
+
+        item.style.pointerEvents = 'none';
+        const elemBelow = document.elementFromPoint(e.clientX, e.clientY);
+        item.style.pointerEvents = '';
+
+        if (!elemBelow) return;
+        const targetItem = elemBelow.closest('.sortable-item');
+        if (!targetItem || targetItem === item || targetItem.parentElement !== container) return;
+
+        const siblings = Array.from(container.querySelectorAll(':scope > .sortable-item'));
+        const dragIndex = siblings.indexOf(item);
+        const targetIndex = siblings.indexOf(targetItem);
+        if (dragIndex === -1 || targetIndex === -1) return;
+
+        animateSortableSwap(container, () => {
+            if (dragIndex < targetIndex) {
+                container.insertBefore(item, targetItem.nextSibling);
+            } else {
+                container.insertBefore(item, targetItem);
+            }
+            updateContainerNumbersLive(container);
+        });
+
+        dragState.lastSwapTime = now;
+        triggerHaptic(10);
+    });
+
+    function finishDrag(e) {
+        if (!dragState || (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId)) return;
+        const { item, container, initialOrder } = dragState;
+        dragState = null;
+
+        item.classList.remove('is-dragging');
+        item.style.transform = '';
+        item.style.transition = '';
+
+        const newOrderedIds = Array.from(container.querySelectorAll(':scope > .sortable-item'))
+            .map(el => el.dataset.id)
+            .filter(Boolean);
+
+        if (newOrderedIds.join(',') !== initialOrder) {
+            triggerHaptic([12, 30, 16]);
+            applyNewSortableOrder(container.id, newOrderedIds);
+        }
+    }
+
+    document.addEventListener('pointerup', finishDrag);
+    document.addEventListener('pointercancel', finishDrag);
+})();

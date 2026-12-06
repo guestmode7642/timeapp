@@ -1288,11 +1288,17 @@ function renderBlockDraftChecklist() {
 
     currentBlockDraftChecklist.forEach((item, idx) => {
         const div = document.createElement('div');
-        div.className = 'template-block-row';
+        div.className = 'template-block-row sortable-item';
+        div.dataset.id = item.id;
         div.innerHTML = `
-            <div style="min-width:0;">
-                <div style="font-weight:700; color:#fff;">${idx + 1}. ${item.title}</div>
-                ${item.description ? `<div class="desc-multiline log-desc-text">${item.description}</div>` : ''}
+            <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
+                <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+                <div style="min-width:0;">
+                    <div style="font-weight:700; color:#fff; font-size:0.8rem;">
+                        <span class="sortable-index">${idx + 1}.</span>${item.title}
+                    </div>
+                    ${item.description ? `<div style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
+                </div>
             </div>
             <div class="btn-row">
                 <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
@@ -1318,7 +1324,7 @@ function renderTodayChecklists() {
     if (!tplId) {
         if (subEl) subEl.innerText = 'No schedule template mapped for today.';
         if (countEl) countEl.innerText = '0 / 0 Done';
-        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a template to today's date in the <strong>Schedules</strong> tab to view its checklist here.</div>`;
+        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a template to today's date in the <strong>Analytics</strong> tab to view its checklist here.</div>`;
         return;
     }
 
@@ -1344,34 +1350,29 @@ function renderTodayChecklists() {
     sortedBlocks.forEach(block => {
         if (!block.checklist || block.checklist.length === 0) return;
 
+        const [startH, startM] = block.start.split(':').map(Number);
+        const [endH, endM] = block.end.split(':').map(Number);
+        const blockStartMins = startH * 60 + startM;
+        let blockEndMins = endH * 60 + endM;
+        if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
+        const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+
         const cat = appData.categories.find(c => c.id === block.categoryId) || {
             id: block.categoryId,
             name: 'Category',
             color: '#6366f1'
         };
 
-        const [startH, startM] = block.start.split(':').map(Number);
-        const [endH, endM] = block.end.split(':').map(Number);
-        const blockStartMins = startH * 60 + startM;
-        let blockEndMins = endH * 60 + endM;
-        if (blockEndMins === 0 && blockStartMins > 0) {
-            blockEndMins = 1440;
-        }
-        const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
-
         const entries = block.checklist.map(chk => {
             const isDone = Array.isArray(chk.completedDates) && chk.completedDates.includes(todayStr);
             totalItems++;
             if (isDone) completedItems++;
-
-            return {
-                tplId: tpl.id,
-                blockId: block.id,
-                chk
-            };
+            return { tplId: tpl.id, blockId: block.id, chk, isDone };
         });
 
         blockGroups.push({
+            tplId: tpl.id,
+            blockId: block.id,
             category: cat,
             blockTime: `${block.start} ➔ ${block.end}`,
             blockLabel: block.label,
@@ -1385,25 +1386,35 @@ function renderTodayChecklists() {
     }
 
     if (blockGroups.length === 0) {
-        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No checklist items added to <strong>${tpl.name}</strong> yet. Edit any block in the <strong>Schedules</strong> tab and click <strong>+ Add Checklist</strong>.</div>`;
+        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No checklist items added to <strong>${tpl.name}</strong> yet. Edit any block in the <strong>Setup</strong> tab and click <strong>+ Add Checklist</strong>.</div>`;
         return;
     }
 
+    const MAX_CARD_VISIBLE = 4;
+
     blockGroups.forEach(group => {
         const cat = group.category;
-        const doneInBox = group.entries.filter(e => Array.isArray(e.chk.completedDates) && e.chk.completedDates.includes(todayStr)).length;
+        const pendingEntries = group.entries.filter(e => !e.isDone);
+        const doneCount = group.entries.length - pendingEntries.length;
+        const visibleEntries = pendingEntries.slice(0, MAX_CARD_VISIBLE);
+        const hiddenPendingCount = Math.max(0, pendingEntries.length - visibleEntries.length);
 
         const box = document.createElement('div');
         box.className = `checklist-cat-box ${group.isActive ? 'live' : ''}`;
         box.style.setProperty('--item-accent', cat.color);
+        if (!group.isActive) {
+            box.style.borderColor = `${cat.color}88`;
+            box.style.backgroundColor = `${cat.color}16`;
+        }
 
-        const itemsHtml = group.entries.map(entry => {
-            const isDone = Array.isArray(entry.chk.completedDates) && entry.chk.completedDates.includes(todayStr);
-            return `
-                <div class="checklist-item-row ${isDone ? 'is-done' : ''}">
-                    <label style="display:flex; align-items:flex-start; gap:0.7rem; cursor:pointer; min-width:0; flex:1;">
+        let bodyHtml = '';
+        if (pendingEntries.length === 0) {
+            bodyHtml = `<div class="checklist-done-banner">✅ All ${group.entries.length} checks done!</div>`;
+        } else {
+            bodyHtml = visibleEntries.map(entry => `
+                <div class="checklist-item-row">
+                    <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
                         <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${isDone ? 'checked' : ''}
                             onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}', '${todayStr}')">
                         <div style="min-width:0;">
                             <div class="checklist-item-title">${entry.chk.title}</div>
@@ -1415,29 +1426,155 @@ function renderTodayChecklists() {
                         <button onclick="deleteChecklistItemFromToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}')" class="btn-icon-delete">✕</button>
                     </div>
                 </div>
-            `;
-        }).join('');
+            `).join('');
+        }
+
+        let footerText = `View all & reorder (${group.entries.length})`;
+        if (hiddenPendingCount > 0 && doneCount > 0) {
+            footerText = `View all ${group.entries.length} items (+${hiddenPendingCount} pending, ${doneCount} done)`;
+        } else if (hiddenPendingCount > 0) {
+            footerText = `View all ${group.entries.length} items (+${hiddenPendingCount} more pending)`;
+        } else if (doneCount > 0) {
+            footerText = `View all ${group.entries.length} items (${doneCount} completed)`;
+        }
+
+        const showFooterBtn = hiddenPendingCount > 0 || doneCount > 0 || group.entries.length > 1;
 
         box.innerHTML = `
             <div class="checklist-cat-header">
                 <div style="min-width:0;">
-                    <div class="checklist-cat-title">
+                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
                         <span class="color-dot" style="background-color: ${cat.color}"></span>
                         <span>${cat.name}</span>
-                        <span class="checklist-cat-block">• ${group.blockLabel}</span>
+                        <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${group.blockLabel}</span>
                         ${group.isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
                     </div>
-                    <div class="font-mono checklist-cat-time">⏰ ${group.blockTime}</div>
+                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${group.blockTime}</div>
                 </div>
-                <span class="font-mono checklist-count-badge">
-                    ${doneInBox}/${group.entries.length}
-                </span>
+                <button type="button" onclick="openBlockChecklistModal('${group.tplId}', '${group.blockId}')"
+                    title="Open full checklist"
+                    class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
+                    ${doneCount}/${group.entries.length}
+                </button>
             </div>
             <div class="stack-sm">
-                ${itemsHtml}
+                ${bodyHtml}
             </div>
+            ${showFooterBtn ? `
+                <button type="button" onclick="openBlockChecklistModal('${group.tplId}', '${group.blockId}')" class="checklist-more-btn">
+                    <span>${footerText}</span>
+                    <span>↗</span>
+                </button>
+            ` : ''}
         `;
         container.appendChild(box);
+    });
+
+    // Keep the open checklist popup live-synced after any check, delete, or reorder
+    if (typeof activeChecklistModalState !== 'undefined' && activeChecklistModalState) {
+        renderBlockChecklistModalContent();
+    }
+}
+
+function renderBlockChecklistModalContent() {
+    if (!activeChecklistModalState) return;
+    const { tplId, blockId, filter } = activeChecklistModalState;
+
+    const tpl = appData.templates.find(t => t.id === tplId);
+    const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
+    if (!block) {
+        closeBlockChecklistModal();
+        return;
+    }
+
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+    const [startH, startM] = block.start.split(':').map(Number);
+    const [endH, endM] = block.end.split(':').map(Number);
+    const blockStartMins = startH * 60 + startM;
+    let blockEndMins = endH * 60 + endM;
+    if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
+    const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+
+    const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
+    const checklist = block.checklist || [];
+
+    const allWithStatus = checklist.map((chk, idx) => ({
+        chk,
+        originalIdx: idx,
+        isDone: Array.isArray(chk.completedDates) && chk.completedDates.includes(todayStr)
+    }));
+
+    const pendingCount = allWithStatus.filter(x => !x.isDone).length;
+    const doneCount = allWithStatus.length - pendingCount;
+
+    document.getElementById('chkModalDot').style.backgroundColor = cat.color;
+    document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
+    document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • Drag ⋮⋮ to reorder`;
+    document.getElementById('chkModalProgressBadge').innerText = `${doneCount} / ${allWithStatus.length} Done`;
+
+    const livePill = document.getElementById('chkModalLivePill');
+    if (livePill) livePill.classList.toggle('hidden', !isActive);
+
+    // Update filter tab counts & active styles
+    const allBtn = document.getElementById('chkFilterAllBtn');
+    const pendingBtn = document.getElementById('chkFilterPendingBtn');
+    const doneBtn = document.getElementById('chkFilterDoneBtn');
+
+    allBtn.innerText = `All (${allWithStatus.length})`;
+    pendingBtn.innerText = `Pending (${pendingCount})`;
+    doneBtn.innerText = `Done (${doneCount})`;
+
+    allBtn.classList.toggle('active', filter === 'all');
+    pendingBtn.classList.toggle('active', filter === 'pending');
+    doneBtn.classList.toggle('active', filter === 'done');
+
+    const filtered = allWithStatus.filter(item => {
+        if (filter === 'pending') return !item.isDone;
+        if (filter === 'done') return item.isDone;
+        return true;
+    });
+
+    const listEl = document.getElementById('modalChecklistItemsList');
+    listEl.innerHTML = '';
+
+    if (filtered.length === 0) {
+        const emptyMsg = filter === 'pending'
+            ? '🎉 No pending items left in this block!'
+            : filter === 'done'
+                ? 'No items checked off yet.'
+                : 'No checklist items in this block.';
+        listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+        return;
+    }
+
+    filtered.forEach((item, displayIdx) => {
+        const row = document.createElement('div');
+        row.className = `checklist-item-row sortable-item ${item.isDone ? 'is-done' : ''}`;
+        row.dataset.id = item.chk.id;
+        row.innerHTML = `
+            <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
+                <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
+                <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
+                    <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
+                        ${item.isDone ? 'checked' : ''}
+                        onchange="toggleChecklistItemToday('${tplId}', '${blockId}', '${item.chk.id}', '${todayStr}')">
+                    <div style="min-width:0;">
+                        <div class="checklist-item-title">
+                            <span class="sortable-index">${displayIdx + 1}.</span>${item.chk.title}
+                        </div>
+                        ${item.chk.description ? `<div class="checklist-item-desc">${item.chk.description}</div>` : ''}
+                    </div>
+                </label>
+            </div>
+            <div class="btn-row" style="flex-shrink:0;">
+                <button type="button" onclick="editChecklistItemFromModal('${tplId}', '${blockId}', '${item.chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                <button type="button" onclick="deleteChecklistItemFromToday('${tplId}', '${blockId}', '${item.chk.id}')" class="btn-icon-delete">✕</button>
+            </div>
+        `;
+        listEl.appendChild(row);
     });
 }
 

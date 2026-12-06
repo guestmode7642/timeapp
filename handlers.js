@@ -1392,18 +1392,6 @@ function handleAccountButtonClick() {
         document.getElementById('authModal').classList.remove('hidden');
     }
 }
-// Seed initial history state so back-gestures know the root tab
-history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
-
-// Initial local render + immediate cloud sync
-renderApp();
-pullFromCloud();
-// Auto-pull latest data whenever you switch back to this tab on phone or laptop
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-        pullFromCloud();
-    }
-});
 // ==========================================================================
 // FULL BLOCK CHECKLIST MODAL HANDLERS
 // ==========================================================================
@@ -1620,3 +1608,16 @@ function applyNewSortableOrder(containerId, orderedIds) {
     document.addEventListener('pointerup', finishDrag);
     document.addEventListener('pointercancel', finishDrag);
 })();
+
+// Seed initial history state so back-gestures know the root tab
+history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
+
+// Initial local render + immediate cloud sync
+renderApp();
+pullFromCloud();
+// Auto-pull latest data whenever you switch back to this tab on phone or laptop
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        pullFromCloud();
+    }
+});

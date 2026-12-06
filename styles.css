@@ -2235,3 +2235,111 @@ textarea.form-input {
     min-width: 1.35rem;
     display: inline-block;
 }
+/* ==========================================================================
+   COPY BLOCK BANNER, PASTE OPTIONS, PUSH MODAL & TOAST
+   ========================================================================== */
+
+.copy-clone-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.65rem;
+    background: rgba(34, 211, 238, 0.12);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    color: #cffafe;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.paste-options-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.7rem;
+    border-radius: 0.6rem;
+    background: rgba(99, 102, 241, 0.14);
+    border: 1px solid rgba(99, 102, 241, 0.4);
+}
+
+.push-template-group {
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.75rem;
+    padding: 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.push-template-header {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #fff;
+    padding-bottom: 0.35rem;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.push-block-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.45rem 0.6rem;
+    border-radius: 0.55rem;
+    background: rgba(7, 9, 17, 0.75);
+    border: 1px solid var(--border-subtle);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.push-block-option:hover {
+    border-color: var(--accent-cyan);
+    background: rgba(16, 20, 36, 0.9);
+}
+
+.push-block-option.is-match {
+    border-color: rgba(34, 211, 238, 0.45);
+    background: rgba(34, 211, 238, 0.08);
+}
+
+.push-match-badge {
+    font-size: 0.66rem;
+    font-weight: 800;
+    padding: 0.1rem 0.42rem;
+    border-radius: 999px;
+    background: rgba(34, 211, 238, 0.18);
+    color: #67e8f9;
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    white-space: nowrap;
+}
+
+.quick-toast {
+    position: fixed;
+    bottom: 1.25rem;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: #0f172a;
+    color: #f8fafc;
+    border: 1px solid var(--accent-cyan);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+    padding: 0.6rem 1.05rem;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    z-index: 9999;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.quick-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}

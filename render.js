@@ -560,6 +560,7 @@ function renderTemplatesList() {
                     <div class="template-block-row">
                         <span style="color:var(--text-primary);"><strong class="font-mono" style="color:#fff;">${b.start}-${b.end}</strong>: ${b.label} <span style="color:var(--text-muted);">(${cat.name}${subText})</span>${splitBadge}${chkBadge}</span>
                         <div class="btn-row">
+                            <button onclick="copyBlockToForm('${tpl.id}', '${b.id}')" class="btn btn-copy btn-sm" title="Clone this block into the builder for another template">Copy</button>
                             <button onclick="editBlock('${tpl.id}', '${b.id}')" class="btn btn-secondary btn-sm">Edit</button>
                             <button onclick="deleteBlock('${tpl.id}', '${b.id}')" class="btn-icon-delete">✕</button>
                         </div>
@@ -1282,31 +1283,33 @@ function renderBlockDraftChecklist() {
     if (!container) return;
     container.innerHTML = '';
 
-    if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) {
-        return;
+    if (currentBlockDraftChecklist && currentBlockDraftChecklist.length > 0) {
+        currentBlockDraftChecklist.forEach((item, idx) => {
+            const div = document.createElement('div');
+            div.className = 'template-block-row sortable-item';
+            div.dataset.id = item.id;
+            div.innerHTML = `
+                <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
+                    <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+                    <div style="min-width:0;">
+                        <div style="font-weight:700; color:#fff; font-size:0.8rem;">
+                            <span class="sortable-index">${idx + 1}.</span>${item.title}
+                        </div>
+                        ${item.description ? `<div style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
+                    </div>
+                </div>
+                <div class="btn-row">
+                    <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                    <button type="button" onclick="deleteDraftChecklistItem('${item.id}')" class="btn-icon-delete">✕</button>
+                </div>
+            `;
+            container.appendChild(div);
+        });
     }
 
-    currentBlockDraftChecklist.forEach((item, idx) => {
-        const div = document.createElement('div');
-        div.className = 'template-block-row sortable-item';
-        div.dataset.id = item.id;
-        div.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
-                <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-                <div style="min-width:0;">
-                    <div style="font-weight:700; color:#fff; font-size:0.8rem;">
-                        <span class="sortable-index">${idx + 1}.</span>${item.title}
-                    </div>
-                    ${item.description ? `<div style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
-                </div>
-            </div>
-            <div class="btn-row">
-                <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                <button type="button" onclick="deleteDraftChecklistItem('${item.id}')" class="btn-icon-delete">✕</button>
-            </div>
-        `;
-        container.appendChild(div);
-    });
+    if (typeof updateChecklistClipboardUI === 'function') {
+        updateChecklistClipboardUI();
+    }
 }
 
 function renderTodayChecklists() {

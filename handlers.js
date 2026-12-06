@@ -970,6 +970,8 @@ function cancelBlockEdit() {
     editingBlockState = null;
     currentBlockDraftChecklist = [];
     closeChecklistEntryBox();
+    closePasteOptionsBar();
+    hideBlockCopyBanner();
     renderBlockDraftChecklist();
     document.getElementById('blockLabel').value = '';
     const splitToggle = document.getElementById('enableBlockSplitToggle');
@@ -1074,6 +1076,8 @@ function handleBlockSubmit(e) {
         document.getElementById('blockStartTime').value = end;
         currentBlockDraftChecklist = [];
         closeChecklistEntryBox();
+        closePasteOptionsBar();
+        hideBlockCopyBanner();
         renderBlockDraftChecklist();
         const splitToggle = document.getElementById('enableBlockSplitToggle');
         const splitSection = document.getElementById('blockSplitSection');
@@ -1608,7 +1612,350 @@ function applyNewSortableOrder(containerId, orderedIds) {
     document.addEventListener('pointerup', finishDrag);
     document.addEventListener('pointercancel', finishDrag);
 })();
+// ==========================================================================
+// COPY BLOCK, CHECKLIST CLIPBOARD & PUSH TO MULTIPLE TEMPLATES
+// ==========================================================================
 
+let copiedChecklistItems = [];
+let pushChecklistMode = 'replace'; // 'replace' | 'append'
+let isPushModalOpen = false;
+
+function escapePushHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function showQuickToast(message) {
+    let toast = document.getElementById('quickToastEl');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'quickToastEl';
+        toast.className = 'quick-toast';
+        document.body.appendChild(toast);
+    }
+    toast.innerText = message;
+    toast.classList.add('show');
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+}
+
+function showBlockCopyBanner(text) {
+    const banner = document.getElementById('blockCopyBanner');
+    const textEl = document.getElementById('blockCopyBannerText');
+    if (banner && textEl) {
+        textEl.innerText = text;
+        banner.classList.remove('hidden');
+    }
+}
+
+function hideBlockCopyBanner() {
+    const banner = document.getElementById('blockCopyBanner');
+    if (banner) banner.classList.add('hidden');
+}
+
+function makeFreshChecklistClones(items) {
+    const nowTs = Date.now();
+    return (items || []).map((c, idx) => ({
+        id: `chk_${nowTs}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+        title: c.title || '',
+        description: c.description || '',
+        completedDates: []
+    }));
+}
+
+function updateChecklistClipboardUI() {
+    const copyBtn = document.getElementById('copyDraftChecklistBtn');
+    const pasteBtn = document.getElementById('pasteDraftChecklistBtn');
+    const pushBtn = document.getElementById('pushDraftChecklistBtn');
+    const hasDraftItems = Array.isArray(currentBlockDraftChecklist) && currentBlockDraftChecklist.length > 0;
+    const copiedCount = copiedChecklistItems.length;
+
+    if (copyBtn) copyBtn.classList.toggle('hidden', !hasDraftItems);
+    if (pushBtn) pushBtn.classList.toggle('hidden', !hasDraftItems);
+
+    if (pasteBtn) {
+        pasteBtn.classList.toggle('hidden', copiedCount === 0);
+        if (copiedCount > 0) {
+            pasteBtn.innerText = `📥 Paste (${copiedCount})`;
+        }
+    }
+}
+
+function copyDraftChecklist() {
+    if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) return;
+    copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
+        title: c.title || '',
+        description: c.description || ''
+    }));
+    updateChecklistClipboardUI();
+    showQuickToast(`📋 Copied ${copiedChecklistItems.length} checklist item(s)`);
+}
+
+function handlePasteDraftChecklistClick() {
+    if (copiedChecklistItems.length === 0) return;
+    if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) {
+        applyPastedChecklist('append');
+        return;
+    }
+    const bar = document.getElementById('checklistPasteOptionsBar');
+    const summary = document.getElementById('pasteOptionsSummary');
+    if (summary) {
+        summary.innerText = `Paste ${copiedChecklistItems.length} copied item(s) into this block:`;
+    }
+    if (bar) bar.classList.toggle('hidden');
+}
+
+function closePasteOptionsBar() {
+    const bar = document.getElementById('checklistPasteOptionsBar');
+    if (bar) bar.classList.add('hidden');
+}
+
+function applyPastedChecklist(mode) {
+    if (copiedChecklistItems.length === 0) return;
+    const freshClones = makeFreshChecklistClones(copiedChecklistItems);
+    if (mode === 'replace') {
+        currentBlockDraftChecklist = freshClones;
+    } else {
+        currentBlockDraftChecklist = [...(currentBlockDraftChecklist || []), ...freshClones];
+    }
+    closePasteOptionsBar();
+    renderBlockDraftChecklist();
+    showQuickToast(mode === 'replace'
+        ? `↻ Replaced checklist with ${freshClones.length} item(s)`
+        : `📥 Appended ${freshClones.length} checklist item(s)`);
+}
+
+// --- 1-Click Clone Full Block into Builder ---
+function copyBlockToForm(tplId, blockId) {
+    const tpl = appData.templates.find(t => t.id === tplId);
+    if (!tpl || !tpl.blocks) return;
+    const block = tpl.blocks.find(b => b.id === blockId);
+    if (!block) return;
+
+    // Reset to Add mode so saving adds a new block instead of editing the source
+    editingBlockState = null;
+    setFormEditMode('blockForm', false, 'Update Schedule Block ✓', '+ Add Schedule Block');
+
+    document.getElementById('blockStartTime').value = block.start;
+    document.getElementById('blockEndTime').value = block.end;
+    document.getElementById('blockCategorySelect').value = block.categoryId;
+    populateSubcategorySelect(
+        document.getElementById('blockSubcategorySelect'),
+        block.categoryId,
+        block.subcategoryId || 'sub_general'
+    );
+    document.getElementById('blockLabel').value = block.label;
+
+    const splitToggle = document.getElementById('enableBlockSplitToggle');
+    const splitSection = document.getElementById('blockSplitSection');
+    const userSplits = Array.isArray(block.splits) ? block.splits.filter(s => !s.isRemainder) : [];
+    const hasCustomSplits = userSplits.length > 1 || (userSplits.length === 1 && userSplits[0].percentage < 99.9);
+
+    if (splitToggle && splitSection) {
+        if (hasCustomSplits) {
+            splitToggle.checked = true;
+            splitSection.classList.remove('hidden');
+            rebuildBlockSplitRows(userSplits);
+        } else {
+            splitToggle.checked = false;
+            splitSection.classList.add('hidden');
+        }
+    }
+
+    currentBlockDraftChecklist = makeFreshChecklistClones(block.checklist || []);
+    if (currentBlockDraftChecklist.length > 0) {
+        copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
+            title: c.title,
+            description: c.description
+        }));
+    }
+
+    closeChecklistEntryBox();
+    closePasteOptionsBar();
+    renderBlockDraftChecklist();
+
+    showBlockCopyBanner(`📋 Cloned "${block.label}" (${block.start}–${block.end}) — pick Target Template & click "+ Add Schedule Block"`);
+    document.getElementById('blockForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.getElementById('blockTemplateSelect').focus();
+}
+
+// --- Push Checklist to Multiple Templates Modal ---
+function openPushChecklistModal() {
+    if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) {
+        showQuickToast('Add at least one checklist item first.');
+        return;
+    }
+
+    pushChecklistMode = 'replace';
+    isPushModalOpen = true;
+    const modal = document.getElementById('pushChecklistModal');
+    if (modal) modal.classList.remove('hidden');
+
+    updatePushModeButtonsUI();
+    renderPushChecklistTargets();
+}
+
+function closePushChecklistModal() {
+    isPushModalOpen = false;
+    const modal = document.getElementById('pushChecklistModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function handlePushModalBackdropClick(event) {
+    if (event.target && event.target.id === 'pushChecklistModal') {
+        closePushChecklistModal();
+    }
+}
+
+function setPushChecklistMode(mode) {
+    pushChecklistMode = mode;
+    updatePushModeButtonsUI();
+}
+
+function updatePushModeButtonsUI() {
+    const repBtn = document.getElementById('pushModeReplaceBtn');
+    const appBtn = document.getElementById('pushModeAppendBtn');
+    if (repBtn) repBtn.classList.toggle('active', pushChecklistMode === 'replace');
+    if (appBtn) appBtn.classList.toggle('active', pushChecklistMode === 'append');
+}
+
+function renderPushChecklistTargets() {
+    const listEl = document.getElementById('pushTargetBlocksList');
+    const subEl = document.getElementById('pushModalSubtitle');
+    if (!listEl) return;
+
+    const currentLabel = (document.getElementById('blockLabel')?.value || '').trim().toLowerCase();
+    const currentCatId = document.getElementById('blockCategorySelect')?.value || '';
+    const currentStart = document.getElementById('blockStartTime')?.value || '';
+    const currentEnd = document.getElementById('blockEndTime')?.value || '';
+
+    if (subEl) {
+        subEl.innerText = `Pushing ${currentBlockDraftChecklist.length} checklist item(s). Matching blocks are pre-selected.`;
+    }
+
+    listEl.innerHTML = '';
+    let renderedBlocksCount = 0;
+
+    appData.templates.forEach(tpl => {
+        const blocks = [...(tpl.blocks || [])]
+            .filter(b => !(editingBlockState && editingBlockState.tplId === tpl.id && editingBlockState.blockId === b.id))
+            .sort((a, b) => a.start.localeCompare(b.start));
+
+        if (blocks.length === 0) return;
+
+        const groupDiv = document.createElement('div');
+        groupDiv.className = 'push-template-group';
+
+        const blocksHtml = blocks.map(b => {
+            renderedBlocksCount++;
+            const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+            const bLabelLower = (b.label || '').trim().toLowerCase();
+            const isExactLabelMatch = currentLabel && bLabelLower === currentLabel;
+            const isSameSlotAndCat = currentCatId && b.categoryId === currentCatId && b.start === currentStart && b.end === currentEnd;
+            const isStrongMatch = Boolean(isExactLabelMatch || isSameSlotAndCat);
+            const existingChkCount = (b.checklist && b.checklist.length) ? b.checklist.length : 0;
+
+            return `
+                <label class="push-block-option ${isStrongMatch ? 'is-match' : ''}">
+                    <div style="display:flex; align-items:center; gap:0.55rem; min-width:0;">
+                        <input type="checkbox" class="form-checkbox push-target-checkbox"
+                            data-tpl-id="${tpl.id}" data-block-id="${b.id}" data-is-match="${isStrongMatch ? '1' : '0'}"
+                            ${isStrongMatch ? 'checked' : ''}
+                            onchange="updatePushApplyCount()">
+                        <div style="min-width:0;">
+                            <div style="font-size:0.8rem; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                <span class="font-mono" style="color:var(--accent-cyan);">${b.start}-${b.end}</span> • ${escapePushHtml(b.label)}
+                            </div>
+                            <div style="font-size:0.71rem; color:var(--text-secondary);">
+                                ${escapePushHtml(cat.name)} • Currently ${existingChkCount} item(s)
+                            </div>
+                        </div>
+                    </div>
+                    ${isStrongMatch ? '<span class="push-match-badge">✨ Match</span>' : ''}
+                </label>
+            `;
+        }).join('');
+
+        groupDiv.innerHTML = `
+            <div class="push-template-header">
+                <span class="color-dot" style="background-color:${tpl.color};"></span>
+                <span>${escapePushHtml(tpl.name)}</span>
+            </div>
+            ${blocksHtml}
+        `;
+        listEl.appendChild(groupDiv);
+    });
+
+    if (renderedBlocksCount === 0) {
+        listEl.innerHTML = `<div class="empty-state">No other template blocks available to push to yet.</div>`;
+    }
+
+    updatePushApplyCount();
+}
+
+function selectPushTargets(mode) {
+    document.querySelectorAll('#pushTargetBlocksList .push-target-checkbox').forEach(cb => {
+        if (mode === 'all') cb.checked = true;
+        else if (mode === 'none') cb.checked = false;
+        else if (mode === 'matches') cb.checked = cb.dataset.isMatch === '1';
+    });
+    updatePushApplyCount();
+}
+
+function updatePushApplyCount() {
+    const checked = document.querySelectorAll('#pushTargetBlocksList .push-target-checkbox:checked').length;
+    const btn = document.getElementById('pushApplyBtn');
+    if (btn) {
+        btn.innerText = `Apply to Selected (${checked})`;
+        btn.disabled = checked === 0;
+    }
+}
+
+function applyPushChecklistToTargets() {
+    const checkboxes = Array.from(document.querySelectorAll('#pushTargetBlocksList .push-target-checkbox:checked'));
+    if (checkboxes.length === 0) return;
+
+    let updatedCount = 0;
+
+    checkboxes.forEach(cb => {
+        const tpl = appData.templates.find(t => t.id === cb.dataset.tplId);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === cb.dataset.blockId) : null;
+        if (!block) return;
+
+        const existingList = Array.isArray(block.checklist) ? block.checklist : [];
+
+        if (pushChecklistMode === 'replace') {
+            // Preserve completedDates for items with the exact same title so today's ticks aren't lost
+            const existingDatesByTitle = new Map(
+                existingList.map(c => [(c.title || '').trim().toLowerCase(), Array.isArray(c.completedDates) ? [...c.completedDates] : []])
+            );
+            block.checklist = makeFreshChecklistClones(currentBlockDraftChecklist).map(item => {
+                const key = item.title.trim().toLowerCase();
+                if (existingDatesByTitle.has(key)) {
+                    item.completedDates = existingDatesByTitle.get(key);
+                }
+                return item;
+            });
+        } else {
+            block.checklist = [...existingList, ...makeFreshChecklistClones(currentBlockDraftChecklist)];
+        }
+        updatedCount++;
+    });
+
+    saveData();
+    closePushChecklistModal();
+    showQuickToast(`✅ Updated checklist in ${updatedCount} block(s)`);
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && isPushModalOpen) {
+        closePushChecklistModal();
+    }
+});
 // Seed initial history state so back-gestures know the root tab
 history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
 

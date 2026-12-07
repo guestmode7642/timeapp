@@ -2,6 +2,10 @@
 // UI RENDER ENGINE
 // ==========================================================================
 
+let activeTodayTemplateId = null;
+let activeLogDetailId = null;
+let activeTemplateDetailId = null;
+
 function renderApp() {
     const metrics = calculateMetrics();
 
@@ -14,6 +18,8 @@ function renderApp() {
         document.getElementById('headerTenureSub').innerText = `Tenure: ${startObj.toLocaleDateString()} to ${displayEndObj.toLocaleDateString()}`;
         document.getElementById('startDate').value = appData.tenure.start;
         document.getElementById('endDate').value = appData.tenure.end;
+    } else {
+        document.getElementById('headerTenureSub').innerText = 'Configure tenure to track hours.';
     }
 
     document.getElementById('statTotalHours').innerText = formatHours(metrics.totalHours);
@@ -32,6 +38,8 @@ function renderApp() {
 
     if (appData.tenure.start && appData.tenure.end) {
         document.getElementById('statTenureDates').innerText = `${metrics.daysCount.toFixed(1)} total days`;
+    } else {
+        document.getElementById('statTenureDates').innerText = 'Not set';
     }
 
     renderTodayBanner();
@@ -41,81 +49,45 @@ function renderApp() {
     renderTaskQueueList();
     renderTodayChecklists();
 
+    // Auto-fill From Time only when empty (ignores 0-duration Action Task completion logs)
     const fromInput = document.getElementById('logFromTime');
-    if (!fromInput.value && appData.tasks.length > 0) {
-        const sortedTasks = [...appData.tasks].sort((a, b) => new Date(b.from) - new Date(a.from));
-        const latestTask = sortedTasks[0];
-        fromInput.value = toLocalDatetimeString(latestTask.to);
-    } else if (!fromInput.value && appData.tenure.start) {
-        fromInput.value = appData.tenure.start;
-    }
-}
-
-function isScheduleBlockCompleted(dateStr, startTime, endTime, categoryId) {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const [startH, startM] = startTime.split(':').map(Number);
-    const [endH, endM] = endTime.split(':').map(Number);
-
-    const startMins = startH * 60 + startM;
-    let endMins = endH * 60 + endM;
-    if (endMins === 0 && startMins > 0) {
-        endMins = 1440;
-    }
-    if (endMins <= startMins) return false;
-
-    const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
-    const blockEndMs = new Date(y, m - 1, d, 0, endMins, 0, 0).getTime();
-
-    const intervals = [];
-    (appData.tasks || []).forEach(t => {
-        const f = new Date(t.from).getTime();
-        const to = new Date(t.to).getTime();
-        if (isNaN(f) || isNaN(to) || to <= f) return;
-
-        const matchesCategory = (t.categoryId === categoryId) ||
-            (Array.isArray(t.splits) && t.splits.some(s => s.categoryId === categoryId && s.percentage > 0));
-        if (!matchesCategory) return;
-
-        const overlapStart = Math.max(f, blockStartMs);
-        const overlapEnd = Math.min(to, blockEndMs);
-        if (overlapEnd > overlapStart) {
-            intervals.push([overlapStart, overlapEnd]);
-        }
-    });
-
-    if (intervals.length === 0) return false;
-
-    intervals.sort((a, b) => a[0] - b[0]);
-    let coveredMs = 0;
-    let [curStart, curEnd] = intervals[0];
-
-    for (let i = 1; i < intervals.length; i++) {
-        const [nextStart, nextEnd] = intervals[i];
-        if (nextStart <= curEnd) {
-            curEnd = Math.max(curEnd, nextEnd);
-        } else {
-            coveredMs += (curEnd - curStart);
-            [curStart, curEnd] = [nextStart, nextEnd];
+    if (fromInput && !fromInput.value) {
+        const latestTimed = getLatestTimedLog();
+        if (latestTimed) {
+            fromInput.value = toLocalDatetimeString(latestTimed.to);
+        } else if (appData.tenure.start) {
+            fromInput.value = appData.tenure.start;
         }
     }
-    coveredMs += (curEnd - curStart);
 
-    return coveredMs >= (blockEndMs - blockStartMs);
+    // Keep open inspection modals synced after edits
+    if (activeLogDetailId) renderLogDetailModalContent();
+    if (activeTemplateDetailId) renderTemplateDetailModalContent();
 }
 
 function renderTodayBanner() {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    document.getElementById('todayDateStr').innerText = now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
+    document.getElementById('todayDateStr').innerText = now.toLocaleDateString('en-US', {
+        weekday: 'long',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric'
+    });
 
     const timetableContainer = document.getElementById('todayTimetableList');
+    const viewTplBtn = document.getElementById('todayViewTemplateBtn');
     timetableContainer.innerHTML = '';
 
     const tplId = appData.dayMappings[todayStr];
     if (tplId) {
         const tpl = appData.templates.find(t => t.id === tplId);
         if (tpl) {
-            document.getElementById('todayTemplateName').innerHTML = `<span class="color-dot" style="background-color: ${tpl.color}"></span> ${tpl.name}`;
+            activeTodayTemplateId = tpl.id;
+            if (viewTplBtn) viewTplBtn.classList.remove('hidden');
+
+            document.getElementById('todayTemplateName').innerHTML =
+                `<span class="color-dot" style="background-color: ${tpl.color}"></span> ${escapeHtml(tpl.name)}`;
 
             if (!tpl.blocks || tpl.blocks.length === 0) {
                 timetableContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No hourly schedule blocks added to this template yet.</div>`;
@@ -131,7 +103,7 @@ function renderTodayBanner() {
                 const subObj = subs.find(s => s.id === b.subcategoryId);
                 const subLabel = (subObj && subObj.id !== 'sub_general') ? ` ➔ ${subObj.name}` : '';
 
-                const userSplits = Array.isArray(b.splits) ? b.splits.filter(s => !s.isRemainder) : [];
+                const userSplits = Array.isArray(b.splits) ? b.splits.filter(s => !s.isRemainder && (parseFloat(s.percentage) || 0) > 0) : [];
                 const hasCustomSplits = userSplits.length > 1 || (userSplits.length === 1 && userSplits[0].percentage < 99.9);
                 const splitTagHtml = hasCustomSplits
                     ? ` <span class="split-badge">Split (${userSplits.length})</span>`
@@ -141,16 +113,15 @@ function renderTodayBanner() {
                 const [endH, endM] = b.end.split(':').map(Number);
                 const blockStartMins = startH * 60 + startM;
                 let blockEndMins = endH * 60 + endM;
-
-                if (blockEndMins === 0 && blockStartMins > 0) {
-                    blockEndMins = 1440;
-                }
+                if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
 
                 const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
-                const isCompleted = isScheduleBlockCompleted(todayStr, b.start, b.end, b.categoryId);
+                const progress = getScheduleBlockProgress(todayStr, b.start, b.end);
+                const isCompleted = progress.isCompleted;
+                const isPartial = !isCompleted && progress.coveredHrs > 0.001;
 
                 const div = document.createElement('div');
-                div.className = `schedule-block-card ${isActive ? 'live' : ''} ${isCompleted ? 'is-completed' : ''}`;
+                div.className = `schedule-block-card ${isActive ? 'live' : ''} ${isPartial ? 'is-partial' : ''} ${isCompleted ? 'is-completed' : ''}`;
                 div.style.setProperty('--item-accent', cat.color);
 
                 if (!isCompleted) {
@@ -159,27 +130,40 @@ function renderTodayBanner() {
                     div.style.cursor = 'default';
                 }
 
+                const remainingNoteHtml = isPartial
+                    ? `<div class="block-remaining-note">⏳ ${formatHours(progress.remainingHrs)} left (${formatHours(progress.coveredHrs)} / ${formatHours(progress.totalHrs)} logged)</div>`
+                    : '';
+
+                let chipHtml = '<span class="log-chip">Log ➔</span>';
+                if (isCompleted) {
+                    chipHtml = '<span class="done-chip">Done ✓</span>';
+                } else if (isPartial) {
+                    chipHtml = `<span class="partial-chip">Log ${formatHours(progress.remainingHrs)} ➔</span>`;
+                }
+
                 div.innerHTML = `
                     <div style="min-width: 0;">
                         <div class="block-title-row">
                             <span class="color-dot" style="background-color: ${cat.color}"></span>
-                            <span>${b.label}</span>
+                            <span>${escapeHtml(b.label)}</span>
                             ${splitTagHtml}
                             ${isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
                         </div>
-                        <div class="block-time-row">${b.start} ➔ ${b.end} (${cat.name}${subLabel})</div>
+                        <div class="block-time-row">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)} (${escapeHtml(cat.name)}${escapeHtml(subLabel)})</div>
+                        ${remainingNoteHtml}
                     </div>
-                    ${isCompleted
-                        ? '<span class="done-chip">Done ✓</span>'
-                        : '<span class="log-chip">Log ➔</span>'}
+                    ${chipHtml}
                 `;
                 timetableContainer.appendChild(div);
             });
             return;
         }
     }
-    document.getElementById('todayTemplateName').innerText = "No schedule template mapped for today";
-    timetableContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a schedule template to today's date in the <strong>Schedules</strong> tab to view your timetable here.</div>`;
+
+    activeTodayTemplateId = null;
+    if (viewTplBtn) viewTplBtn.classList.add('hidden');
+    document.getElementById('todayTemplateName').innerText = 'No schedule template mapped for today';
+    timetableContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a schedule template to today's date in the <strong>Analytics</strong> tab to view your timetable here.</div>`;
 }
 
 function populateSubcategorySelect(selectEl, categoryId, selectedSubId = 'sub_general') {
@@ -211,9 +195,13 @@ function renderCategoryDraftSubcategories() {
 
     currentCategoryDraftSubcategories.forEach((sub, idx) => {
         const div = document.createElement('div');
-        div.className = 'template-block-row';
+        div.className = 'template-block-row sortable-item';
+        div.dataset.id = sub.id;
         div.innerHTML = `
-            <span style="font-weight:700; color:#fff;">${idx + 1}. ${sub.name}</span>
+            <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
+                <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+                <span style="font-weight:700; color:#fff;"><span class="sortable-index">${idx + 1}.</span>${escapeHtml(sub.name)}</span>
+            </div>
             <div class="btn-row">
                 <button type="button" onclick="openSubcategoryEntryBox('${sub.id}')" class="btn btn-secondary btn-sm">Edit</button>
                 <button type="button" onclick="deleteDraftSubcategory('${sub.id}')" class="btn-icon-delete">✕</button>
@@ -257,19 +245,21 @@ function renderCategorySelectAndList() {
         const customSubs = subs.filter(s => s.id !== 'sub_general');
         const subPillsHtml = customSubs.length > 0
             ? `<div class="sub-pills-row">
-                ${customSubs.map(s => `<span class="split-badge">${s.name}</span>`).join('')}
+                ${customSubs.map(s => `<span class="split-badge">${escapeHtml(s.name)}</span>`).join('')}
                </div>`
             : '';
 
         const card = document.createElement('div');
-        card.className = 'item-card';
+        card.className = 'item-card sortable-item';
+        card.dataset.id = cat.id;
         card.style.setProperty('--item-accent', cat.color);
         card.innerHTML = `
-            <div style="display:flex; align-items:flex-start; gap:0.7rem; min-width:0;">
+            <div style="display:flex; align-items:flex-start; gap:0.55rem; min-width:0;">
+                <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
-                    <h4 class="item-card-title">${cat.name}</h4>
-                    ${cat.description ? `<p class="desc-multiline item-card-desc">${cat.description}</p>` : ''}
+                    <h4 class="item-card-title">${escapeHtml(cat.name)}</h4>
+                    ${cat.description ? `<p class="desc-multiline item-card-desc">${escapeHtml(cat.description)}</p>` : ''}
                     ${subPillsHtml}
                 </div>
             </div>
@@ -292,7 +282,7 @@ function renderCategorySelectAndList() {
                 const overlapEnd = tEnd ? Math.min(to.getTime(), tEnd) : to.getTime();
                 if (overlapEnd <= overlapStart) return;
                 const totalTaskHours = (overlapEnd - overlapStart) / (1000 * 60 * 60);
-                if (t.splits) {
+                if (Array.isArray(t.splits)) {
                     t.splits.forEach(s => {
                         if (s.categoryId === cat.id) {
                             catLoggedHours += totalTaskHours * ((parseFloat(s.percentage) || 0) / 100);
@@ -308,23 +298,29 @@ function renderCategorySelectAndList() {
         const hasBudget = Math.round(Math.abs(totalBudget) * 60) > 0;
         if (!hasLogged && !hasBudget) return;
 
-        let pct = totalBudget > 0 ? Math.min(100, (catLoggedHours / totalBudget) * 100) : 0;
-        pct = totalBudget - catLoggedHours < 0 ? 100 : pct;
+        let pct = 0;
+        if (totalBudget > 0) {
+            pct = Math.min(100, (catLoggedHours / totalBudget) * 100);
+        } else if (catLoggedHours > 0) {
+            pct = 100;
+        }
 
         const bar = document.createElement('div');
-        bar.className = 'breakdown-card clickable';
+        bar.className = 'breakdown-card clickable sortable-item';
+        bar.dataset.id = cat.id;
         bar.style.setProperty('--item-accent', cat.color);
         bar.onclick = () => openCategoryBreakdownModal(cat.id);
         bar.innerHTML = `
             <div class="breakdown-top">
                 <span class="breakdown-name-group">
+                    <span class="drag-handle" title="Drag to reorder" onclick="event.stopPropagation()">⋮⋮</span>
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
-                    <span>${cat.name}</span>
+                    <span>${escapeHtml(cat.name)}</span>
                     <span class="breakdown-chart-hint">(Chart ↗)</span>
                 </span>
                 <span class="font-mono breakdown-hours">${formatHours(catLoggedHours)} / ${formatHours(totalBudget)}</span>
             </div>
-            ${cat.description ? `<p class="desc-multiline item-card-desc" style="margin-top:0;">${cat.description}</p>` : ''}
+            ${cat.description ? `<p class="desc-multiline item-card-desc" style="margin-top:0;">${escapeHtml(cat.description)}</p>` : ''}
             <div class="progress-track">
                 <div class="progress-fill" style="width: ${pct}%; background-color: ${cat.color}"></div>
             </div>
@@ -349,6 +345,7 @@ function renderCategorySelectAndList() {
         const prevBlockSub = blockSubSelect.value;
         populateSubcategorySelect(blockSubSelect, blockCatSelect.value, prevBlockSub);
     }
+
     if (breakdownContainer.children.length === 0) {
         breakdownContainer.innerHTML = `<div class="empty-state">No planned or logged hours for any category yet.</div>`;
     }
@@ -406,51 +403,67 @@ function renderTasksTable() {
     const sorted = [...appData.tasks].sort((a, b) => new Date(b.from) - new Date(a.from));
 
     sorted.forEach(t => {
-        let primaryCatId = t.categoryId;
-        let splitBadgeText = '';
-
-        if (t.splits && t.splits.length > 0) {
-            primaryCatId = t.splits[0].categoryId;
-            if (t.splits.length > 1) {
-                splitBadgeText = ` <span class="split-badge">Split (${t.splits.length})</span>`;
-            }
-        }
-
+        const activeSplits = Array.isArray(t.splits)
+            ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
+            : [];
+        const primaryCatId = activeSplits.length > 0 ? activeSplits[0].categoryId : t.categoryId;
         const cat = appData.categories.find(c => c.id === primaryCatId) || { name: 'Unknown', color: '#71717a' };
+
         const f = new Date(t.from);
         const to = new Date(t.to);
-
         const isPointInTime = (t.from === t.to);
-        const durationDisplay = isPointInTime
-            ? `<span class="log-completed-label">Completed ✓</span>`
-            : `${((to - f) / (1000 * 60 * 60)).toFixed(1)} hrs`;
+        const totalHrs = isPointInTime ? 0 : Math.max(0, (to - f) / 3600000);
+        const allocatedPct = isPointInTime ? 100 : getTaskAllocatedPct(t);
+        const allocatedHrs = totalHrs * (allocatedPct / 100);
+        const unallocatedHrs = Math.max(0, totalHrs - allocatedHrs);
+        const hasUnallocated = !isPointInTime && (100 - allocatedPct) > 0.05 && Math.round(unallocatedHrs * 60) > 0;
 
-        const timeDisplay = `<span class="time-pill">${formatLogTimestampRange(t.from, t.to)}</span>`;
+        const splitBadgeText = activeSplits.length > 1
+            ? ` <span class="split-badge">Split (${activeSplits.length})</span>`
+            : '';
+        const unallocatedBadgeText = hasUnallocated
+            ? ` <span class="unallocated-pill">⏳ ${formatHours(unallocatedHrs)} left</span>`
+            : '';
+
+        let durationDisplay;
+        if (isPointInTime) {
+            durationDisplay = `<span class="log-completed-label">Completed ✓</span>`;
+        } else if (hasUnallocated) {
+            durationDisplay = `<span>${formatHours(allocatedHrs)} / ${formatHours(totalHrs)}</span>`;
+        } else {
+            durationDisplay = formatHours(totalHrs);
+        }
+
+        const timeDisplay = `<span class="time-pill">${escapeHtml(formatLogTimestampRange(t.from, t.to))}</span>`;
 
         const taskTitle = t.title || t.note || '-';
         const taskDesc = (t.title && t.note) ? t.note : '';
         const isActionTaskLog = Boolean(t.sourceTaskId) || taskTitle.startsWith('[Completed Task] ');
         const displayTitleHtml = taskTitle.startsWith('[Completed Task] ')
-            ? `<span class="split-badge" style="margin-right:0.4rem;">Task</span>${taskTitle.replace(/^\[Completed Task\]\s*/, '')}`
-            : taskTitle;
+            ? `<span class="split-badge" style="margin-right:0.4rem;">Task</span>${escapeHtml(taskTitle.replace(/^\[Completed Task\]\s*/, ''))}`
+            : escapeHtml(taskTitle);
+
         // Desktop Row
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td>
                 <div class="log-cat-cell">
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
-                    <span>${cat.name}</span>
+                    <span>${escapeHtml(cat.name)}</span>
                     ${splitBadgeText}
+                    ${unallocatedBadgeText}
                 </div>
             </td>
             <td class="font-mono log-duration">${durationDisplay}</td>
             <td>${timeDisplay}</td>
             <td>
                 <div class="log-title-text">${displayTitleHtml}</div>
-                ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
+                ${taskDesc ? `<div class="desc-multiline log-desc-text">${escapeHtml(taskDesc)}</div>` : ''}
             </td>
             <td class="text-right">
                 <div class="btn-row" style="justify-content:flex-end; flex-wrap:nowrap;">
+                    <button onclick="openLogDetailModal('${t.id}')" class="btn btn-view btn-sm" title="View full details & splits">View</button>
+                    ${hasUnallocated ? `<button onclick="editLoggedTask('${t.id}')" class="btn btn-amber btn-sm" title="Assign remaining hours">Assign</button>` : ''}
                     ${isActionTaskLog ? `<button onclick="revertActionTaskLog('${t.id}')" class="btn btn-secondary btn-sm" title="Revert back to Action Tasks">↩ Revert</button>` : ''}
                     <button onclick="deleteTask('${t.id}')" class="btn-icon-delete" title="Delete log">✕</button>
                 </div>
@@ -460,25 +473,28 @@ function renderTasksTable() {
 
         // Mobile Card
         const card = document.createElement('div');
-        card.className = 'mobile-log-card';
+        card.className = `mobile-log-card ${hasUnallocated ? 'has-unallocated' : ''}`;
         card.innerHTML = `
             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
                 <div class="log-cat-cell">
                     <span class="color-dot" style="background-color: ${cat.color}"></span>
-                    <span>${cat.name}</span>
+                    <span>${escapeHtml(cat.name)}</span>
                     ${splitBadgeText}
+                    ${unallocatedBadgeText}
                 </div>
                 <span class="font-mono log-duration">${durationDisplay}</span>
             </div>
             <div>${timeDisplay}</div>
-            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.75rem; padding-top:0.55rem; border-top:1px solid var(--border-subtle);">
-                <div style="min-width:0;">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.75rem; padding-top:0.55rem; border-top:1px solid var(--border-subtle); flex-wrap:wrap;">
+                <div style="min-width:0; flex:1;">
                     <div class="log-title-text">📝 ${displayTitleHtml}</div>
-                    ${taskDesc ? `<div class="desc-multiline log-desc-text">${taskDesc}</div>` : ''}
+                    ${taskDesc ? `<div class="desc-multiline log-desc-text">${escapeHtml(taskDesc)}</div>` : ''}
                 </div>
                 <div class="btn-row" style="flex-shrink:0;">
+                    <button onclick="openLogDetailModal('${t.id}')" class="btn btn-view btn-sm">View</button>
+                    ${hasUnallocated ? `<button onclick="editLoggedTask('${t.id}')" class="btn btn-amber btn-sm">Assign</button>` : ''}
                     ${isActionTaskLog ? `<button onclick="revertActionTaskLog('${t.id}')" class="btn btn-secondary btn-sm">↩ Revert</button>` : ''}
-                    <button onclick="deleteTask('${t.id}')" class="btn-icon-delete">Delete ✕</button>
+                    <button onclick="deleteTask('${t.id}')" class="btn-icon-delete">✕</button>
                 </div>
             </div>
         `;
@@ -494,25 +510,15 @@ function renderTemplatesList() {
     const currentSelectedTpl = tplSelect.value;
     tplSelect.innerHTML = '';
 
-    const catSelect = document.getElementById('blockCategorySelect');
-    const currentSelectedCat = catSelect.value;
-    catSelect.innerHTML = '';
-
-    appData.categories.forEach(cat => {
-        const opt = document.createElement('option');
-        opt.value = cat.id;
-        opt.innerText = cat.name;
-        catSelect.appendChild(opt);
-    });
-    if (currentSelectedCat) catSelect.value = currentSelectedCat;
-
     appData.templates.forEach(tpl => {
         const opt = document.createElement('option');
         opt.value = tpl.id;
         opt.innerText = tpl.name;
         tplSelect.appendChild(opt);
     });
-    if (currentSelectedTpl) tplSelect.value = currentSelectedTpl;
+    if (currentSelectedTpl && appData.templates.some(t => t.id === currentSelectedTpl)) {
+        tplSelect.value = currentSelectedTpl;
+    }
 
     const searchInput = document.getElementById('templateSearchInput');
     const searchQuery = searchInput ? searchInput.value.trim().toLowerCase() : '';
@@ -534,7 +540,8 @@ function renderTemplatesList() {
 
     filteredTemplates.forEach(tpl => {
         const div = document.createElement('div');
-        div.className = 'template-card';
+        div.className = 'template-card sortable-item';
+        div.dataset.id = tpl.id;
         div.style.setProperty('--item-accent', tpl.color);
 
         let blocksHtml = '';
@@ -546,7 +553,9 @@ function renderTemplatesList() {
                 const subObj = subs.find(s => s.id === b.subcategoryId);
                 const subText = (subObj && subObj.id !== 'sub_general') ? ` ➔ ${subObj.name}` : '';
 
-                const userSplits = Array.isArray(b.splits) ? b.splits.filter(s => !s.isRemainder) : [];
+                const userSplits = Array.isArray(b.splits)
+                    ? b.splits.filter(s => !s.isRemainder && (parseFloat(s.percentage) || 0) > 0)
+                    : [];
                 const hasSplits = userSplits.length > 1 || (userSplits.length === 1 && userSplits[0].percentage < 99.9);
                 const splitBadge = hasSplits
                     ? ` <span class="split-badge">⚡ Split (${userSplits.length})</span>`
@@ -558,7 +567,7 @@ function renderTemplatesList() {
                     : '';
                 return `
                     <div class="template-block-row">
-                        <span style="color:var(--text-primary);"><strong class="font-mono" style="color:#fff;">${b.start}-${b.end}</strong>: ${b.label} <span style="color:var(--text-muted);">(${cat.name}${subText})</span>${splitBadge}${chkBadge}</span>
+                        <span style="color:var(--text-primary);"><strong class="font-mono" style="color:#fff;">${escapeHtml(b.start)}-${escapeHtml(b.end)}</strong>: ${escapeHtml(b.label)} <span style="color:var(--text-muted);">(${escapeHtml(cat.name)}${escapeHtml(subText)})</span>${splitBadge}${chkBadge}</span>
                         <div class="btn-row">
                             <button onclick="copyBlockToForm('${tpl.id}', '${b.id}')" class="btn btn-copy btn-sm" title="Clone this block into the builder for another template">Copy</button>
                             <button onclick="editBlock('${tpl.id}', '${b.id}')" class="btn btn-secondary btn-sm">Edit</button>
@@ -573,11 +582,13 @@ function renderTemplatesList() {
 
         div.innerHTML = `
             <div class="template-card-header">
-                <div style="display:flex; align-items:center; gap:0.55rem;">
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                    <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
                     <span class="color-dot" style="background-color: ${tpl.color}"></span>
-                    <span class="template-card-name">${tpl.name}</span>
+                    <span class="template-card-name">${escapeHtml(tpl.name)}</span>
                 </div>
                 <div class="btn-row">
+                    <button onclick="openTemplateDetailModal('${tpl.id}')" class="btn btn-view btn-sm" title="Inspect timeline, splits & checklists">View</button>
                     <button onclick="duplicateTemplate('${tpl.id}')" class="btn btn-copy btn-sm">Copy</button>
                     <button onclick="editTemplate('${tpl.id}')" class="btn btn-secondary btn-sm">Edit</button>
                     <button onclick="deleteTemplate('${tpl.id}')" class="btn-icon-delete">✕</button>
@@ -736,12 +747,12 @@ function renderTaskQueueList() {
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
                     <div class="task-queue-title">
-                        <span>${displayTitle}</span>
+                        <span>${escapeHtml(displayTitle)}</span>
                         ${badgeHtml}
                     </div>
-                    ${displayDesc ? `<p class="desc-multiline task-queue-desc">${displayDesc}</p>` : ''}
+                    ${displayDesc ? `<p class="desc-multiline task-queue-desc">${escapeHtml(displayDesc)}</p>` : ''}
                     <div class="task-queue-meta">
-                        Due: <strong class="font-mono" style="color:#fff;">${formattedDeadline}</strong> • <span>${cat.name} ➔ ${subObj.name}</span>
+                        Due: <strong class="font-mono" style="color:#fff;">${escapeHtml(formattedDeadline)}</strong> • <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
                     </div>
                 </div>
             </div>
@@ -761,7 +772,7 @@ function renderCalendarMatrix() {
     const endStr = appData.tenure.end;
 
     if (!startStr || !endStr) {
-        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in the setup tab first.</p>`;
+        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>`;
         return;
     }
 
@@ -792,7 +803,7 @@ function renderCalendarMatrix() {
 
         const monthDiv = document.createElement('div');
         monthDiv.className = 'calendar-month-card';
-        monthDiv.innerHTML = `<h4 class="calendar-month-title">${monthName}</h4>`;
+        monthDiv.innerHTML = `<h4 class="calendar-month-title">${escapeHtml(monthName)}</h4>`;
 
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
@@ -879,7 +890,7 @@ function renderAssignButtons() {
         btn.className = 'btn btn-sm';
         btn.style.backgroundColor = tpl.color;
         btn.style.color = '#ffffff';
-        btn.innerHTML = `Map to ${tpl.name}`;
+        btn.innerText = `Map to ${tpl.name}`;
         btn.onclick = () => assignSelectedDays(tpl.id);
         container.appendChild(btn);
     });
@@ -891,38 +902,70 @@ function renderAssignButtons() {
     container.appendChild(clearBtn);
 }
 
-// --- Dynamic Slider + Exact Hours/Minutes + Percentage Split Engine (Logger) ---
-function rebuildSplitRows(presetSplits = null) {
-    const countSelect = document.getElementById('splitCountSelect');
-    if (Array.isArray(presetSplits) && presetSplits.length > 0 && countSelect) {
-        const neededCount = Math.max(1, Math.min(4, presetSplits.length - 1));
-        countSelect.value = String(neededCount);
-    }
+// ==========================================================================
+// UNLIMITED (N) SPLIT ENGINE — LOGGER
+// ==========================================================================
 
-    const count = parseInt(countSelect ? countSelect.value : 1) || 1;
-    const container = document.getElementById('dynamicSplitRows');
-    container.innerHTML = '';
+function getLogBlockDurationMins() {
+    const from = document.getElementById('logFromTime').value;
+    const to = document.getElementById('logToTime').value;
+    if (!from || !to) return 0;
+    const f = new Date(from);
+    const t = new Date(to);
+    if (isNaN(f) || isNaN(t) || t <= f) return 0;
+    return Math.round((t - f) / (1000 * 60));
+}
 
-    let categoryOptionsHtml = '';
-    appData.categories.forEach(cat => {
-        categoryOptionsHtml += `<option value="${cat.id}">${cat.name}</option>`;
+function readLogSplitRowsState() {
+    const rows = Array.from(document.querySelectorAll('#dynamicSplitRows .split-row-card'));
+    return rows.map((row, idx) => {
+        const catSel = idx === 0
+            ? document.getElementById('splitPrimaryCatSelect')
+            : row.querySelector('.split-cat-select');
+        const subSel = idx === 0
+            ? document.getElementById('splitPrimarySubSelect')
+            : row.querySelector('.split-subcat-select');
+        const pctInp = row.querySelector('.split-pct-input');
+        return {
+            categoryId: catSel ? catSel.value : (appData.categories[0] ? appData.categories[0].id : ''),
+            subcategoryId: subSel ? subSel.value : 'sub_general',
+            percentage: parseFloat(pctInp ? (pctInp.dataset.exactPct ?? pctInp.value) : 0) || 0
+        };
     });
+}
+
+function rebuildSplitRows(presetSplits = null) {
+    const container = document.getElementById('dynamicSplitRows');
+    if (!container) return;
+    container.innerHTML = '';
 
     const primaryCatId = document.getElementById('logCategory').value;
     const primarySubId = document.getElementById('logSubcategory')
         ? document.getElementById('logSubcategory').value
         : 'sub_general';
-    const defaultShare = parseFloat((100 / (count + 1)).toFixed(1));
+    const fallbackCatId = appData.categories[0] ? appData.categories[0].id : primaryCatId;
 
-    function getBlockDurationMins() {
-        const from = document.getElementById('logFromTime').value;
-        const to = document.getElementById('logToTime').value;
-        if (!from || !to) return 0;
-        const f = new Date(from);
-        const t = new Date(to);
-        if (isNaN(f) || isNaN(t) || t <= f) return 0;
-        return Math.round((t - f) / (1000 * 60));
+    let rowsData;
+    if (Array.isArray(presetSplits) && presetSplits.length > 0) {
+        rowsData = presetSplits.map(s => ({
+            categoryId: appData.categories.some(c => c.id === s.categoryId) ? s.categoryId : fallbackCatId,
+            subcategoryId: s.subcategoryId || 'sub_general',
+            percentage: parseFloat(s.percentage) || 0
+        }));
+    } else {
+        rowsData = [
+            { categoryId: primaryCatId, subcategoryId: primarySubId, percentage: 50 },
+            { categoryId: fallbackCatId, subcategoryId: 'sub_general', percentage: 50 }
+        ];
     }
+
+    const countBadge = document.getElementById('logSplitCountBadge');
+    if (countBadge) countBadge.innerText = String(rowsData.length);
+
+    let categoryOptionsHtml = '';
+    appData.categories.forEach(cat => {
+        categoryOptionsHtml += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
+    });
 
     window.onSplitCategoryChange = function(selectEl, index) {
         const row = selectEl.closest('.split-row-card');
@@ -941,14 +984,15 @@ function rebuildSplitRows(presetSplits = null) {
         const hrsInputs = document.querySelectorAll('#dynamicSplitRows .split-hrs-input');
         const minsInputs = document.querySelectorAll('#dynamicSplitRows .split-mins-input');
         const timeLabels = document.querySelectorAll('#dynamicSplitRows .split-time-label');
+        if (!pctInputs[index]) return;
 
-        const totalMins = getBlockDurationMins();
+        const totalMins = getLogBlockDurationMins();
         let exactPct = 0;
         let allocatedMins = 0;
 
         if (mode === 'duration') {
-            const h = Math.max(0, parseInt(hrsInputs[index].value) || 0);
-            const m = Math.max(0, parseInt(minsInputs[index].value) || 0);
+            const h = Math.max(0, parseInt(hrsInputs[index].value, 10) || 0);
+            const m = Math.max(0, parseInt(minsInputs[index].value, 10) || 0);
             allocatedMins = h * 60 + m;
             if (totalMins > 0) {
                 if (allocatedMins > totalMins) allocatedMins = totalMins;
@@ -981,79 +1025,75 @@ function rebuildSplitRows(presetSplits = null) {
             }
         }
 
-        const calculatedHrs = allocatedMins / 60;
-        timeLabels[index].innerText = `≈ ${formatHours(calculatedHrs)}`;
-
+        timeLabels[index].innerText = `≈ ${formatHours(allocatedMins / 60)}`;
         updateSplitMath();
     };
 
-    const buildRowHtml = (index, isPrimary, shareVal) => `
-        <div class="split-row-top">
-            <span>${isPrimary ? 'Category #1 (Primary)' : `Category #${index + 1}`}</span>
-            <span class="split-time-label font-mono">≈ 0 hrs</span>
-        </div>
-        <div class="split-row-selects">
-            <select ${isPrimary ? 'id="splitPrimaryCatSelect"' : ''} class="${isPrimary ? '' : 'split-cat-select'} form-select" onchange="onSplitCategoryChange(this, ${index})">
-                ${categoryOptionsHtml}
-            </select>
-            <select ${isPrimary ? 'id="splitPrimarySubSelect"' : ''} class="${isPrimary ? '' : 'split-subcat-select'} split-sub-dropdown form-select" ${isPrimary ? 'onchange="syncPrimaryCategoryDropdown()"' : ''}>
-            </select>
-        </div>
-        <div class="split-duration-bar">
-            <div class="split-unit-box" title="Exact Hours">
-                <input type="number" min="0" max="999" value="0" oninput="syncSplitInput(this, ${index}, 'duration')" class="split-hrs-input">
-                <span class="split-unit-label">hrs</span>
-            </div>
-            <div class="split-unit-box" title="Exact Minutes">
-                <input type="number" min="0" max="59" value="0" oninput="syncSplitInput(this, ${index}, 'duration')" class="split-mins-input">
-                <span class="split-unit-label">mins</span>
-            </div>
-            <div class="split-unit-box" title="Percentage">
-                <input type="number" min="0" max="100" step="0.1" value="${Number(shareVal.toFixed(1))}" data-exact-pct="${shareVal}" oninput="syncSplitInput(this, ${index}, 'pct')" class="split-pct-input">
-                <span class="split-unit-label">%</span>
-            </div>
-        </div>
-        <input type="range" min="0" max="100" step="0.1" value="${shareVal}" oninput="syncSplitInput(this, ${index}, 'slider')" class="split-slider">
-    `;
+    const canRemove = rowsData.length > 1;
 
-    const primaryPreset = (Array.isArray(presetSplits) && presetSplits[0]) ? presetSplits[0] : null;
-    const primaryShare = primaryPreset ? (parseFloat(primaryPreset.percentage) || 0) : defaultShare;
-
-    const primaryRow = document.createElement('div');
-    primaryRow.className = 'split-row-card primary';
-    primaryRow.innerHTML = buildRowHtml(0, true, primaryShare);
-    container.appendChild(primaryRow);
-
-    const targetPrimaryCat = primaryPreset ? primaryPreset.categoryId : primaryCatId;
-    const targetPrimarySub = primaryPreset ? (primaryPreset.subcategoryId || 'sub_general') : primarySubId;
-    document.getElementById('splitPrimaryCatSelect').value = targetPrimaryCat;
-    populateSubcategorySelect(document.getElementById('splitPrimarySubSelect'), targetPrimaryCat, targetPrimarySub);
-
-    for (let i = 1; i <= count; i++) {
-        const preset = (Array.isArray(presetSplits) && presetSplits[i]) ? presetSplits[i] : null;
-        const rowShare = preset ? (parseFloat(preset.percentage) || 0) : (Array.isArray(presetSplits) ? 0 : defaultShare);
-
+    rowsData.forEach((item, index) => {
+        const isPrimary = index === 0;
         const row = document.createElement('div');
-        row.className = 'split-row-card';
-        row.innerHTML = buildRowHtml(i, false, rowShare);
+        row.className = `split-row-card ${isPrimary ? 'primary' : ''}`;
+        row.innerHTML = `
+            <div class="split-row-top">
+                <span>${isPrimary ? 'Category #1 (Primary)' : `Split #${index + 1}`}</span>
+                <div class="split-row-top-right">
+                    <span class="split-time-label font-mono">≈ 0 hrs</span>
+                    ${canRemove ? `<button type="button" onclick="removeLogSplitRow(${index})" class="btn-split-remove" title="Remove split">✕</button>` : ''}
+                </div>
+            </div>
+            <div class="split-row-selects">
+                <select ${isPrimary ? 'id="splitPrimaryCatSelect"' : ''} class="${isPrimary ? '' : 'split-cat-select'} form-select" onchange="onSplitCategoryChange(this, ${index})">
+                    ${categoryOptionsHtml}
+                </select>
+                <select ${isPrimary ? 'id="splitPrimarySubSelect"' : ''} class="${isPrimary ? '' : 'split-subcat-select'} split-sub-dropdown form-select" ${isPrimary ? 'onchange="syncPrimaryCategoryDropdown()"' : ''}>
+                </select>
+            </div>
+            <div class="split-duration-bar">
+                <div class="split-unit-box" title="Exact Hours">
+                    <input type="number" min="0" max="999" value="0" oninput="syncSplitInput(this, ${index}, 'duration')" class="split-hrs-input">
+                    <span class="split-unit-label">hrs</span>
+                </div>
+                <div class="split-unit-box" title="Exact Minutes">
+                    <input type="number" min="0" max="59" value="0" oninput="syncSplitInput(this, ${index}, 'duration')" class="split-mins-input">
+                    <span class="split-unit-label">mins</span>
+                </div>
+                <div class="split-unit-box" title="Percentage">
+                    <input type="number" min="0" max="100" step="0.1" value="${Number(item.percentage.toFixed(1))}" data-exact-pct="${item.percentage}" oninput="syncSplitInput(this, ${index}, 'pct')" class="split-pct-input">
+                    <span class="split-unit-label">%</span>
+                </div>
+            </div>
+            <input type="range" min="0" max="100" step="0.1" value="${item.percentage}" oninput="syncSplitInput(this, ${index}, 'slider')" class="split-slider">
+        `;
         container.appendChild(row);
 
-        const catSel = row.querySelector('.split-cat-select');
-        const subSel = row.querySelector('.split-subcat-select');
-        if (preset && appData.categories.some(c => c.id === preset.categoryId)) {
-            catSel.value = preset.categoryId;
-            populateSubcategorySelect(subSel, preset.categoryId, preset.subcategoryId || 'sub_general');
-        } else {
-            populateSubcategorySelect(subSel, catSel.value);
-        }
-    }
+        const catSel = isPrimary ? document.getElementById('splitPrimaryCatSelect') : row.querySelector('.split-cat-select');
+        const subSel = isPrimary ? document.getElementById('splitPrimarySubSelect') : row.querySelector('.split-subcat-select');
+        catSel.value = item.categoryId;
+        populateSubcategorySelect(subSel, item.categoryId, item.subcategoryId);
+    });
 
-    const initialInputs = document.querySelectorAll('#dynamicSplitRows .split-pct-input');
-    initialInputs.forEach((inp, idx) => {
+    document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
         window.syncSplitInput(inp, idx, 'init');
     });
 
     updateSplitMath();
+}
+
+function addLogSplitRow() {
+    const current = readLogSplitRowsState();
+    const fallbackCat = appData.categories[0] ? appData.categories[0].id : '';
+    current.push({ categoryId: fallbackCat, subcategoryId: 'sub_general', percentage: 0 });
+    rebuildSplitRows(current);
+}
+
+function removeLogSplitRow(index) {
+    const current = readLogSplitRowsState();
+    if (current.length <= 1) return;
+    current.splice(index, 1);
+    rebuildSplitRows(current);
+    if (index === 0) syncPrimaryCategoryDropdown();
 }
 
 function updateSplitMath() {
@@ -1070,54 +1110,87 @@ function updateSplitMath() {
 
     const remainder = 100 - totalAssigned;
     const roundedRemainder = Math.abs(remainder) < 0.05 ? 0 : Number(remainder.toFixed(1));
-    const label = document.getElementById('bufferRemainderLabel');
-    label.innerText = roundedRemainder < 0 ? `${roundedRemainder}% (Over 100%!)` : `${roundedRemainder}%`;
+    const totalMins = getLogBlockDurationMins();
+    const remHrs = (totalMins * Math.max(0, remainder) / 100) / 60;
 
+    const label = document.getElementById('bufferRemainderLabel');
+    if (!label) return;
+
+    label.classList.remove('danger', 'warning', 'ok');
     if (roundedRemainder < 0) {
+        label.innerText = `${roundedRemainder}% (Over 100%!)`;
         label.classList.add('danger');
-        label.classList.remove('warning');
+    } else if (roundedRemainder === 0) {
+        label.innerText = `0 hrs (0%) ✓`;
+        label.classList.add('ok');
     } else {
-        label.classList.remove('danger');
+        label.innerText = totalMins > 0
+            ? `${formatHours(remHrs)} (${roundedRemainder}%)`
+            : `${roundedRemainder}%`;
         label.classList.add('warning');
     }
 }
 
-// --- Template Block Split Engine (Schedules Tab) ---
-function rebuildBlockSplitRows(presetSplits = null) {
-    const countSelect = document.getElementById('blockSplitCountSelect');
-    const container = document.getElementById('dynamicBlockSplitRows');
-    if (!container || !countSelect) return;
+// ==========================================================================
+// UNLIMITED (N) SPLIT ENGINE — TEMPLATE BLOCK BUILDER
+// ==========================================================================
 
-    if (Array.isArray(presetSplits) && presetSplits.length > 0) {
-        const neededCount = Math.max(1, Math.min(4, presetSplits.length - 1));
-        countSelect.value = String(neededCount);
-    }
+function getTemplateBlockDurationMins() {
+    const start = document.getElementById('blockStartTime').value;
+    const end = document.getElementById('blockEndTime').value;
+    return getBlockDurationMins(start, end);
+}
 
-    const count = parseInt(countSelect.value) || 1;
-    container.innerHTML = '';
-
-    let categoryOptionsHtml = '';
-    appData.categories.forEach(cat => {
-        categoryOptionsHtml += `<option value="${cat.id}">${cat.name}</option>`;
+function readBlockSplitRowsState() {
+    const rows = Array.from(document.querySelectorAll('#dynamicBlockSplitRows .split-row-card'));
+    return rows.map((row, idx) => {
+        const catSel = idx === 0
+            ? document.getElementById('blockSplitPrimaryCatSelect')
+            : row.querySelector('.block-split-cat-select');
+        const subSel = idx === 0
+            ? document.getElementById('blockSplitPrimarySubSelect')
+            : row.querySelector('.block-split-subcat-select');
+        const pctInp = row.querySelector('.block-split-pct-input');
+        return {
+            categoryId: catSel ? catSel.value : (appData.categories[0] ? appData.categories[0].id : ''),
+            subcategoryId: subSel ? subSel.value : 'sub_general',
+            percentage: parseFloat(pctInp ? (pctInp.dataset.exactPct ?? pctInp.value) : 0) || 0
+        };
     });
+}
+
+function rebuildBlockSplitRows(presetSplits = null) {
+    const container = document.getElementById('dynamicBlockSplitRows');
+    if (!container) return;
+    container.innerHTML = '';
 
     const primaryCatId = document.getElementById('blockCategorySelect').value;
     const primarySubId = document.getElementById('blockSubcategorySelect')
         ? document.getElementById('blockSubcategorySelect').value
         : 'sub_general';
-    const defaultShare = parseFloat((100 / (count + 1)).toFixed(1));
+    const fallbackCatId = appData.categories[0] ? appData.categories[0].id : primaryCatId;
 
-    function getTemplateBlockDurationMins() {
-        const start = document.getElementById('blockStartTime').value;
-        const end = document.getElementById('blockEndTime').value;
-        if (!start || !end) return 0;
-        const [sH, sM] = start.split(':').map(Number);
-        const [eH, eM] = end.split(':').map(Number);
-        const sMins = sH * 60 + sM;
-        let eMins = eH * 60 + eM;
-        if (eMins === 0 && sMins > 0) eMins = 1440;
-        return Math.max(0, eMins - sMins);
+    let rowsData;
+    if (Array.isArray(presetSplits) && presetSplits.length > 0) {
+        rowsData = presetSplits.map(s => ({
+            categoryId: appData.categories.some(c => c.id === s.categoryId) ? s.categoryId : fallbackCatId,
+            subcategoryId: s.subcategoryId || 'sub_general',
+            percentage: parseFloat(s.percentage) || 0
+        }));
+    } else {
+        rowsData = [
+            { categoryId: primaryCatId, subcategoryId: primarySubId, percentage: 50 },
+            { categoryId: fallbackCatId, subcategoryId: 'sub_general', percentage: 50 }
+        ];
     }
+
+    const countBadge = document.getElementById('blockSplitCountBadge');
+    if (countBadge) countBadge.innerText = String(rowsData.length);
+
+    let categoryOptionsHtml = '';
+    appData.categories.forEach(cat => {
+        categoryOptionsHtml += `<option value="${cat.id}">${escapeHtml(cat.name)}</option>`;
+    });
 
     window.onBlockSplitCategoryChange = function(selectEl, index) {
         const row = selectEl.closest('.split-row-card');
@@ -1136,14 +1209,15 @@ function rebuildBlockSplitRows(presetSplits = null) {
         const hrsInputs = document.querySelectorAll('#dynamicBlockSplitRows .block-split-hrs-input');
         const minsInputs = document.querySelectorAll('#dynamicBlockSplitRows .block-split-mins-input');
         const timeLabels = document.querySelectorAll('#dynamicBlockSplitRows .block-split-time-label');
+        if (!pctInputs[index]) return;
 
         const totalMins = getTemplateBlockDurationMins();
         let exactPct = 0;
         let allocatedMins = 0;
 
         if (mode === 'duration') {
-            const h = Math.max(0, parseInt(hrsInputs[index].value) || 0);
-            const m = Math.max(0, parseInt(minsInputs[index].value) || 0);
+            const h = Math.max(0, parseInt(hrsInputs[index].value, 10) || 0);
+            const m = Math.max(0, parseInt(minsInputs[index].value, 10) || 0);
             allocatedMins = h * 60 + m;
             if (totalMins > 0) {
                 if (allocatedMins > totalMins) allocatedMins = totalMins;
@@ -1176,79 +1250,75 @@ function rebuildBlockSplitRows(presetSplits = null) {
             }
         }
 
-        const calculatedHrs = allocatedMins / 60;
-        timeLabels[index].innerText = `≈ ${formatHours(calculatedHrs)}`;
-
+        timeLabels[index].innerText = `≈ ${formatHours(allocatedMins / 60)}`;
         updateBlockSplitMath();
     };
 
-    const buildBlockRowHtml = (index, isPrimary, shareVal) => `
-        <div class="split-row-top">
-            <span>${isPrimary ? 'Category #1 (Primary)' : `Split #${index + 1}`}</span>
-            <span class="block-split-time-label font-mono">≈ 0 hrs</span>
-        </div>
-        <div class="split-row-selects">
-            <select ${isPrimary ? 'id="blockSplitPrimaryCatSelect"' : ''} class="${isPrimary ? '' : 'block-split-cat-select'} form-select" onchange="onBlockSplitCategoryChange(this, ${index})">
-                ${categoryOptionsHtml}
-            </select>
-            <select ${isPrimary ? 'id="blockSplitPrimarySubSelect"' : ''} class="${isPrimary ? '' : 'block-split-subcat-select'} block-split-sub-dropdown form-select" ${isPrimary ? 'onchange="syncBlockPrimaryCategoryDropdown()"' : ''}>
-            </select>
-        </div>
-        <div class="split-duration-bar">
-            <div class="split-unit-box" title="Exact Hours">
-                <input type="number" min="0" max="999" value="0" oninput="syncBlockSplitInput(this, ${index}, 'duration')" class="block-split-hrs-input">
-                <span class="split-unit-label">hrs</span>
-            </div>
-            <div class="split-unit-box" title="Exact Minutes">
-                <input type="number" min="0" max="59" value="0" oninput="syncBlockSplitInput(this, ${index}, 'duration')" class="block-split-mins-input">
-                <span class="split-unit-label">mins</span>
-            </div>
-            <div class="split-unit-box" title="Percentage">
-                <input type="number" min="0" max="100" step="0.1" value="${Number(shareVal.toFixed(1))}" data-exact-pct="${shareVal}" oninput="syncBlockSplitInput(this, ${index}, 'pct')" class="block-split-pct-input">
-                <span class="split-unit-label">%</span>
-            </div>
-        </div>
-        <input type="range" min="0" max="100" step="0.1" value="${shareVal}" oninput="syncBlockSplitInput(this, ${index}, 'slider')" class="block-split-slider split-slider">
-    `;
+    const canRemove = rowsData.length > 1;
 
-    const primaryPreset = (Array.isArray(presetSplits) && presetSplits[0]) ? presetSplits[0] : null;
-    const primaryShare = primaryPreset ? (parseFloat(primaryPreset.percentage) || 0) : defaultShare;
-
-    const primaryRow = document.createElement('div');
-    primaryRow.className = 'split-row-card primary';
-    primaryRow.innerHTML = buildBlockRowHtml(0, true, primaryShare);
-    container.appendChild(primaryRow);
-
-    const targetPrimaryCat = primaryPreset ? primaryPreset.categoryId : primaryCatId;
-    const targetPrimarySub = primaryPreset ? (primaryPreset.subcategoryId || 'sub_general') : primarySubId;
-    document.getElementById('blockSplitPrimaryCatSelect').value = targetPrimaryCat;
-    populateSubcategorySelect(document.getElementById('blockSplitPrimarySubSelect'), targetPrimaryCat, targetPrimarySub);
-
-    for (let i = 1; i <= count; i++) {
-        const preset = (Array.isArray(presetSplits) && presetSplits[i]) ? presetSplits[i] : null;
-        const rowShare = preset ? (parseFloat(preset.percentage) || 0) : (Array.isArray(presetSplits) ? 0 : defaultShare);
-
+    rowsData.forEach((item, index) => {
+        const isPrimary = index === 0;
         const row = document.createElement('div');
-        row.className = 'split-row-card';
-        row.innerHTML = buildBlockRowHtml(i, false, rowShare);
+        row.className = `split-row-card ${isPrimary ? 'primary' : ''}`;
+        row.innerHTML = `
+            <div class="split-row-top">
+                <span>${isPrimary ? 'Category #1 (Primary)' : `Split #${index + 1}`}</span>
+                <div class="split-row-top-right">
+                    <span class="block-split-time-label font-mono">≈ 0 hrs</span>
+                    ${canRemove ? `<button type="button" onclick="removeBlockSplitRow(${index})" class="btn-split-remove" title="Remove split">✕</button>` : ''}
+                </div>
+            </div>
+            <div class="split-row-selects">
+                <select ${isPrimary ? 'id="blockSplitPrimaryCatSelect"' : ''} class="${isPrimary ? '' : 'block-split-cat-select'} form-select" onchange="onBlockSplitCategoryChange(this, ${index})">
+                    ${categoryOptionsHtml}
+                </select>
+                <select ${isPrimary ? 'id="blockSplitPrimarySubSelect"' : ''} class="${isPrimary ? '' : 'block-split-subcat-select'} block-split-sub-dropdown form-select" ${isPrimary ? 'onchange="syncBlockPrimaryCategoryDropdown()"' : ''}>
+                </select>
+            </div>
+            <div class="split-duration-bar">
+                <div class="split-unit-box" title="Exact Hours">
+                    <input type="number" min="0" max="999" value="0" oninput="syncBlockSplitInput(this, ${index}, 'duration')" class="block-split-hrs-input">
+                    <span class="split-unit-label">hrs</span>
+                </div>
+                <div class="split-unit-box" title="Exact Minutes">
+                    <input type="number" min="0" max="59" value="0" oninput="syncBlockSplitInput(this, ${index}, 'duration')" class="block-split-mins-input">
+                    <span class="split-unit-label">mins</span>
+                </div>
+                <div class="split-unit-box" title="Percentage">
+                    <input type="number" min="0" max="100" step="0.1" value="${Number(item.percentage.toFixed(1))}" data-exact-pct="${item.percentage}" oninput="syncBlockSplitInput(this, ${index}, 'pct')" class="block-split-pct-input">
+                    <span class="split-unit-label">%</span>
+                </div>
+            </div>
+            <input type="range" min="0" max="100" step="0.1" value="${item.percentage}" oninput="syncBlockSplitInput(this, ${index}, 'slider')" class="block-split-slider split-slider">
+        `;
         container.appendChild(row);
 
-        const catSel = row.querySelector('.block-split-cat-select');
-        const subSel = row.querySelector('.block-split-subcat-select');
-        if (preset && appData.categories.some(c => c.id === preset.categoryId)) {
-            catSel.value = preset.categoryId;
-            populateSubcategorySelect(subSel, preset.categoryId, preset.subcategoryId || 'sub_general');
-        } else {
-            populateSubcategorySelect(subSel, catSel.value);
-        }
-    }
+        const catSel = isPrimary ? document.getElementById('blockSplitPrimaryCatSelect') : row.querySelector('.block-split-cat-select');
+        const subSel = isPrimary ? document.getElementById('blockSplitPrimarySubSelect') : row.querySelector('.block-split-subcat-select');
+        catSel.value = item.categoryId;
+        populateSubcategorySelect(subSel, item.categoryId, item.subcategoryId);
+    });
 
-    const initialInputs = document.querySelectorAll('#dynamicBlockSplitRows .block-split-pct-input');
-    initialInputs.forEach((inp, idx) => {
+    document.querySelectorAll('#dynamicBlockSplitRows .block-split-pct-input').forEach((inp, idx) => {
         window.syncBlockSplitInput(inp, idx, 'init');
     });
 
     updateBlockSplitMath();
+}
+
+function addBlockSplitRow() {
+    const current = readBlockSplitRowsState();
+    const fallbackCat = appData.categories[0] ? appData.categories[0].id : '';
+    current.push({ categoryId: fallbackCat, subcategoryId: 'sub_general', percentage: 0 });
+    rebuildBlockSplitRows(current);
+}
+
+function removeBlockSplitRow(index) {
+    const current = readBlockSplitRowsState();
+    if (current.length <= 1) return;
+    current.splice(index, 1);
+    rebuildBlockSplitRows(current);
+    if (index === 0) syncBlockPrimaryCategoryDropdown();
 }
 
 function updateBlockSplitMath() {
@@ -1265,18 +1335,30 @@ function updateBlockSplitMath() {
 
     const remainder = 100 - totalAssigned;
     const roundedRemainder = Math.abs(remainder) < 0.05 ? 0 : Number(remainder.toFixed(1));
+    const totalMins = getTemplateBlockDurationMins();
+    const remHrs = (totalMins * Math.max(0, remainder) / 100) / 60;
+
     const label = document.getElementById('blockBufferRemainderLabel');
     if (!label) return;
-    label.innerText = roundedRemainder < 0 ? `${roundedRemainder}% (Over 100%!)` : `${roundedRemainder}%`;
 
+    label.classList.remove('danger', 'warning', 'ok');
     if (roundedRemainder < 0) {
+        label.innerText = `${roundedRemainder}% (Over 100%!)`;
         label.classList.add('danger');
-        label.classList.remove('warning');
+    } else if (roundedRemainder === 0) {
+        label.innerText = `0 hrs (0%) ✓`;
+        label.classList.add('ok');
     } else {
-        label.classList.remove('danger');
+        label.innerText = totalMins > 0
+            ? `${formatHours(remHrs)} (${roundedRemainder}%)`
+            : `${roundedRemainder}%`;
         label.classList.add('warning');
     }
 }
+
+// ==========================================================================
+// CHECKLIST RENDERERS (DRAFT, TODAY CARDS, FULL MODAL)
+// ==========================================================================
 
 function renderBlockDraftChecklist() {
     const container = document.getElementById('blockDraftChecklistContainer');
@@ -1293,9 +1375,9 @@ function renderBlockDraftChecklist() {
                     <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
                     <div style="min-width:0;">
                         <div style="font-weight:700; color:#fff; font-size:0.8rem;">
-                            <span class="sortable-index">${idx + 1}.</span>${item.title}
+                            <span class="sortable-index">${idx + 1}.</span>${escapeHtml(item.title)}
                         </div>
-                        ${item.description ? `<div style="font-size:0.72rem; color:var(--text-secondary);">${item.description}</div>` : ''}
+                        ${item.description ? `<div class="desc-multiline" style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(item.description)}</div>` : ''}
                     </div>
                 </div>
                 <div class="btn-row">
@@ -1340,7 +1422,7 @@ function renderTodayChecklists() {
     }
 
     if (subEl) {
-        subEl.innerHTML = `Active Template: <strong style="color:#fff;">${tpl.name}</strong> (${todayStr})`;
+        subEl.innerHTML = `Active Template: <strong style="color:#fff;">${escapeHtml(tpl.name)}</strong> (${todayStr})`;
     }
 
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
@@ -1389,7 +1471,7 @@ function renderTodayChecklists() {
     }
 
     if (blockGroups.length === 0) {
-        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No checklist items added to <strong>${tpl.name}</strong> yet. Edit any block in the <strong>Setup</strong> tab and click <strong>+ Add Checklist</strong>.</div>`;
+        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No checklist items added to <strong>${escapeHtml(tpl.name)}</strong> yet. Edit any block in the <strong>Setup</strong> tab and click <strong>+ Add Checklist</strong>.</div>`;
         return;
     }
 
@@ -1420,8 +1502,8 @@ function renderTodayChecklists() {
                         <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
                             onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}', '${todayStr}')">
                         <div style="min-width:0;">
-                            <div class="checklist-item-title">${entry.chk.title}</div>
-                            ${entry.chk.description ? `<div class="checklist-item-desc">${entry.chk.description}</div>` : ''}
+                            <div class="checklist-item-title">${escapeHtml(entry.chk.title)}</div>
+                            ${entry.chk.description ? `<div class="checklist-item-desc">${escapeHtml(entry.chk.description)}</div>` : ''}
                         </div>
                     </label>
                     <div class="btn-row" style="flex-shrink:0;">
@@ -1448,11 +1530,11 @@ function renderTodayChecklists() {
                 <div style="min-width:0;">
                     <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
                         <span class="color-dot" style="background-color: ${cat.color}"></span>
-                        <span>${cat.name}</span>
-                        <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${group.blockLabel}</span>
+                        <span>${escapeHtml(cat.name)}</span>
+                        <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${escapeHtml(group.blockLabel)}</span>
                         ${group.isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
                     </div>
-                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${group.blockTime}</div>
+                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${escapeHtml(group.blockTime)}</div>
                 </div>
                 <button type="button" onclick="openBlockChecklistModal('${group.tplId}', '${group.blockId}')"
                     title="Open full checklist"
@@ -1465,7 +1547,7 @@ function renderTodayChecklists() {
             </div>
             ${showFooterBtn ? `
                 <button type="button" onclick="openBlockChecklistModal('${group.tplId}', '${group.blockId}')" class="checklist-more-btn">
-                    <span>${footerText}</span>
+                    <span>${escapeHtml(footerText)}</span>
                     <span>↗</span>
                 </button>
             ` : ''}
@@ -1473,7 +1555,6 @@ function renderTodayChecklists() {
         container.appendChild(box);
     });
 
-    // Keep the open checklist popup live-synced after any check, delete, or reorder
     if (typeof activeChecklistModalState !== 'undefined' && activeChecklistModalState) {
         renderBlockChecklistModalContent();
     }
@@ -1521,7 +1602,6 @@ function renderBlockChecklistModalContent() {
     const livePill = document.getElementById('chkModalLivePill');
     if (livePill) livePill.classList.toggle('hidden', !isActive);
 
-    // Update filter tab counts & active styles
     const allBtn = document.getElementById('chkFilterAllBtn');
     const pendingBtn = document.getElementById('chkFilterPendingBtn');
     const doneBtn = document.getElementById('chkFilterDoneBtn');
@@ -1566,9 +1646,9 @@ function renderBlockChecklistModalContent() {
                         onchange="toggleChecklistItemToday('${tplId}', '${blockId}', '${item.chk.id}', '${todayStr}')">
                     <div style="min-width:0;">
                         <div class="checklist-item-title">
-                            <span class="sortable-index">${displayIdx + 1}.</span>${item.chk.title}
+                            <span class="sortable-index">${displayIdx + 1}.</span>${escapeHtml(item.chk.title)}
                         </div>
-                        ${item.chk.description ? `<div class="checklist-item-desc">${item.chk.description}</div>` : ''}
+                        ${item.chk.description ? `<div class="checklist-item-desc">${escapeHtml(item.chk.description)}</div>` : ''}
                     </div>
                 </label>
             </div>
@@ -1582,8 +1662,310 @@ function renderBlockChecklistModalContent() {
 }
 
 // ==========================================================================
-// CATEGORY SUBCATEGORY BREAKDOWN MODAL (SVG DONUT CHART + HORIZONTAL BARS)
+// LOG DETAILS INSPECTOR MODAL RENDERER
 // ==========================================================================
+
+function renderLogDetailModalContent() {
+    if (!activeLogDetailId) return;
+    const t = appData.tasks.find(x => x.id === activeLogDetailId);
+    if (!t) {
+        closeLogDetailModal();
+        return;
+    }
+
+    const isPointInTime = (t.from === t.to);
+    const f = new Date(t.from);
+    const to = new Date(t.to);
+    const totalHrs = isPointInTime ? 0 : Math.max(0, (to - f) / 3600000);
+
+    const splits = Array.isArray(t.splits) && t.splits.length > 0
+        ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
+        : [{ categoryId: t.categoryId, subcategoryId: t.subcategoryId || 'sub_general', percentage: 100 }];
+
+    const primaryCat = appData.categories.find(c => c.id === (splits[0] ? splits[0].categoryId : t.categoryId))
+        || { name: 'Unknown', color: '#71717a' };
+
+    const allocatedPct = isPointInTime ? 100 : getTaskAllocatedPct(t);
+    const allocatedHrs = totalHrs * (allocatedPct / 100);
+    const unallocatedPct = Math.max(0, 100 - allocatedPct);
+    const unallocatedHrs = Math.max(0, totalHrs - allocatedHrs);
+    const hasUnallocated = !isPointInTime && unallocatedPct > 0.05 && Math.round(unallocatedHrs * 60) > 0;
+
+    const card = document.getElementById('logDetailCard');
+    if (card) card.style.borderTop = `4px solid ${primaryCat.color}`;
+
+    document.getElementById('logDetailDot').style.backgroundColor = primaryCat.color;
+    document.getElementById('logDetailTitle').innerText = t.title || t.note || 'Logged Entry';
+    document.getElementById('logDetailTimeSub').innerText = isPointInTime
+        ? `✓ Completed at ${formatLogTimestampRange(t.from, t.to)}`
+        : `🕒 ${formatLogTimestampRange(t.from, t.to)} • Total Window: ${formatHours(totalHrs)}`;
+
+    const statusBadge = document.getElementById('logDetailStatusBadge');
+    if (isPointInTime) {
+        statusBadge.innerText = 'Completed Task ✓';
+    } else if (hasUnallocated) {
+        statusBadge.innerText = `⏳ ${formatHours(unallocatedHrs)} Unallocated`;
+    } else {
+        statusBadge.innerText = `${formatHours(allocatedHrs)} Logged (100%)`;
+    }
+
+    const descEl = document.getElementById('logDetailDesc');
+    const descText = (t.title && t.note) ? t.note : '';
+    if (descText) {
+        descEl.innerText = descText;
+        descEl.classList.remove('hidden');
+    } else {
+        descEl.classList.add('hidden');
+    }
+
+    // Visual Stacked Split Bar
+    const barEl = document.getElementById('logDetailProgressBar');
+    if (isPointInTime) {
+        barEl.classList.add('hidden');
+    } else {
+        barEl.classList.remove('hidden');
+        const segsHtml = splits.map(s => {
+            const c = appData.categories.find(cat => cat.id === s.categoryId) || { color: '#6366f1' };
+            return `<div class="stacked-split-seg" style="width:${Math.max(0, parseFloat(s.percentage) || 0)}%; background-color:${c.color};"></div>`;
+        }).join('');
+        const unallocSeg = hasUnallocated
+            ? `<div class="stacked-split-seg is-unallocated" style="width:${unallocatedPct}%;"></div>`
+            : '';
+        barEl.innerHTML = segsHtml + unallocSeg;
+    }
+
+    // Splits List
+    const listEl = document.getElementById('logDetailSplitsList');
+    listEl.innerHTML = '';
+
+    splits.forEach((s, idx) => {
+        const c = appData.categories.find(cat => cat.id === s.categoryId) || { name: 'Unknown', color: '#71717a' };
+        const subs = getCategorySubcategories(c);
+        const subObj = subs.find(sub => sub.id === (s.subcategoryId || 'sub_general')) || { name: 'General' };
+        const pctVal = parseFloat(s.percentage) || 0;
+        const hrsVal = totalHrs * (pctVal / 100);
+
+        const row = document.createElement('div');
+        row.className = 'detail-split-row';
+        row.style.setProperty('--item-accent', c.color);
+        row.innerHTML = `
+            <div style="display:flex; align-items:center; gap:0.55rem; min-width:0;">
+                <span class="font-mono" style="font-size:0.76rem; color:var(--text-muted);">${idx + 1}.</span>
+                <span class="color-dot" style="background-color:${c.color};"></span>
+                <div style="min-width:0;">
+                    <div style="font-weight:800; color:#fff; font-size:0.92rem;">${escapeHtml(c.name)} <span style="color:var(--text-muted); font-weight:600;">➔ ${escapeHtml(subObj.name)}</span></div>
+                </div>
+            </div>
+            <div class="font-mono" style="font-size:0.88rem; font-weight:800; color:#fff; white-space:nowrap;">
+                ${isPointInTime ? '100%' : `${formatHours(hrsVal)} <span style="color:var(--text-muted);">(${Number(pctVal.toFixed(1))}%)</span>`}
+            </div>
+        `;
+        listEl.appendChild(row);
+    });
+
+    if (hasUnallocated) {
+        const remCard = document.createElement('div');
+        remCard.className = 'detail-unallocated-card';
+        remCard.innerHTML = `
+            <div>
+                <div style="font-weight:800; font-size:0.9rem;">⏳ Unallocated Time (Still Free)</div>
+                <div style="font-size:0.78rem; color:#fde68a; margin-top:0.15rem;">Not credited to Burned or Unassigned yet. Assign anytime below.</div>
+            </div>
+            <div class="font-mono" style="font-weight:800; font-size:0.95rem;">
+                ${formatHours(unallocatedHrs)} (${Number(unallocatedPct.toFixed(1))}%)
+            </div>
+        `;
+        listEl.appendChild(remCard);
+    }
+
+    const editBtn = document.getElementById('logDetailEditBtn');
+    if (editBtn) {
+        if (isPointInTime) {
+            editBtn.classList.add('hidden');
+        } else {
+            editBtn.classList.remove('hidden');
+            editBtn.innerText = hasUnallocated ? `✏️ Assign Remaining (${formatHours(unallocatedHrs)})` : '✏️ Edit Log & Splits';
+            editBtn.onclick = () => {
+                const targetId = t.id;
+                closeLogDetailModal();
+                editLoggedTask(targetId);
+            };
+        }
+    }
+}
+
+// ==========================================================================
+// FULL TEMPLATE INSPECTOR MODAL RENDERER
+// ==========================================================================
+
+function renderTemplateDetailModalContent() {
+    if (!activeTemplateDetailId) return;
+    const tpl = appData.templates.find(t => t.id === activeTemplateDetailId);
+    if (!tpl) {
+        closeTemplateDetailModal();
+        return;
+    }
+
+    const card = document.getElementById('tplDetailCard');
+    if (card) card.style.borderTop = `4px solid ${tpl.color}`;
+
+    document.getElementById('tplDetailDot').style.backgroundColor = tpl.color;
+    document.getElementById('tplDetailTitle').innerText = tpl.name;
+
+    const blocks = [...(tpl.blocks || [])].sort((a, b) => a.start.localeCompare(b.start));
+    let totalScheduledMins = 0;
+    const catTotalsMap = {};
+
+    blocks.forEach(b => {
+        const durMins = getBlockDurationMins(b.start, b.end);
+        const durHrs = durMins / 60;
+        const userSplits = Array.isArray(b.splits)
+            ? b.splits.filter(s => !s.isRemainder && (parseFloat(s.percentage) || 0) > 0)
+            : [];
+
+        if (userSplits.length > 0) {
+            let blockAllocatedPct = 0;
+            userSplits.forEach(s => {
+                const pct = parseFloat(s.percentage) || 0;
+                blockAllocatedPct += pct;
+                catTotalsMap[s.categoryId] = (catTotalsMap[s.categoryId] || 0) + (durHrs * pct / 100);
+            });
+            totalScheduledMins += durMins * Math.min(1, blockAllocatedPct / 100);
+        } else {
+            totalScheduledMins += durMins;
+            catTotalsMap[b.categoryId] = (catTotalsMap[b.categoryId] || 0) + durHrs;
+        }
+    });
+
+    const totalScheduledHrs = totalScheduledMins / 60;
+    const freeHrs = Math.max(0, 24 - totalScheduledHrs);
+    document.getElementById('tplDetailSummaryBadge').innerText =
+        `${formatHours(totalScheduledHrs)} planned • ${formatHours(freeHrs)} free / 24h`;
+
+    // Category Summary Pills
+    const summaryEl = document.getElementById('tplDetailCatSummary');
+    summaryEl.innerHTML = '';
+    const catEntries = Object.entries(catTotalsMap).filter(([, hrs]) => Math.round(hrs * 60) > 0);
+    if (catEntries.length > 0) {
+        catEntries.forEach(([catId, hrs]) => {
+            const c = appData.categories.find(x => x.id === catId) || { name: 'Category', color: '#6366f1' };
+            const pill = document.createElement('span');
+            pill.className = 'tpl-summary-pill';
+            pill.innerHTML = `<span class="color-dot" style="background-color:${c.color}; width:0.7rem; height:0.7rem;"></span><span>${escapeHtml(c.name)}</span><span class="font-mono" style="color:var(--accent-cyan);">${formatHours(hrs)}</span>`;
+            summaryEl.appendChild(pill);
+        });
+    }
+
+    // Blocks Timeline List
+    const listEl = document.getElementById('tplDetailBlocksList');
+    listEl.innerHTML = '';
+
+    if (blocks.length === 0) {
+        listEl.innerHTML = `<div class="empty-state">No hourly schedule blocks added to this template yet.</div>`;
+        return;
+    }
+
+    blocks.forEach((b, idx) => {
+        const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+        const subs = getCategorySubcategories(cat);
+        const subObj = subs.find(s => s.id === (b.subcategoryId || 'sub_general')) || { name: 'General' };
+        const durHrs = getBlockDurationMins(b.start, b.end) / 60;
+
+        const userSplits = Array.isArray(b.splits)
+            ? b.splits.filter(s => !s.isRemainder && (parseFloat(s.percentage) || 0) > 0)
+            : [];
+        const hasCustomSplits = userSplits.length > 1 || (userSplits.length === 1 && userSplits[0].percentage < 99.9);
+
+        let splitsSectionHtml = '';
+        if (hasCustomSplits) {
+            const totalSplitPct = userSplits.reduce((sum, s) => sum + (parseFloat(s.percentage) || 0), 0);
+            const remPct = Math.max(0, 100 - totalSplitPct);
+            const remHrs = durHrs * (remPct / 100);
+
+            const barSegs = userSplits.map(s => {
+                const sc = appData.categories.find(x => x.id === s.categoryId) || { color: '#6366f1' };
+                return `<div class="stacked-split-seg" style="width:${parseFloat(s.percentage) || 0}%; background-color:${sc.color};"></div>`;
+            }).join('') + (remPct > 0.05 ? `<div class="stacked-split-seg is-unallocated" style="width:${remPct}%;"></div>` : '');
+
+            const splitRowsHtml = userSplits.map(s => {
+                const sc = appData.categories.find(x => x.id === s.categoryId) || { name: 'Category', color: '#6366f1' };
+                const sSubs = getCategorySubcategories(sc);
+                const sSub = sSubs.find(x => x.id === (s.subcategoryId || 'sub_general')) || { name: 'General' };
+                const sPct = parseFloat(s.percentage) || 0;
+                const sHrs = durHrs * (sPct / 100);
+                return `
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; font-size:0.84rem;">
+                        <span style="display:flex; align-items:center; gap:0.45rem; color:#fff; font-weight:700;">
+                            <span class="color-dot" style="background-color:${sc.color}; width:0.65rem; height:0.65rem;"></span>
+                            ${escapeHtml(sc.name)} <span style="color:var(--text-muted); font-weight:600;">➔ ${escapeHtml(sSub.name)}</span>
+                        </span>
+                        <span class="font-mono" style="color:var(--text-secondary); font-weight:700;">${formatHours(sHrs)} (${Number(sPct.toFixed(1))}%)</span>
+                    </div>
+                `;
+            }).join('');
+
+            const remLine = remPct > 0.05
+                ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; font-size:0.82rem; color:#fde68a; font-weight:700;">
+                    <span>⏳ Unallocated Block Time</span>
+                    <span class="font-mono">${formatHours(remHrs)} (${Number(remPct.toFixed(1))}%)</span>
+                   </div>`
+                : '';
+
+            splitsSectionHtml = `
+                <div class="tpl-detail-subbox">
+                    <span class="tpl-detail-subbox-label">⚡ Category Splits (${userSplits.length})</span>
+                    <div class="stacked-split-bar" style="height:0.55rem;">${barSegs}</div>
+                    ${splitRowsHtml}
+                    ${remLine}
+                </div>
+            `;
+        }
+
+        const checklist = Array.isArray(b.checklist) ? b.checklist : [];
+        let checklistSectionHtml = '';
+        if (checklist.length > 0) {
+            const chkItemsHtml = checklist.map((c, cIdx) => `
+                <div class="tpl-detail-chk-item">
+                    <span class="font-mono" style="color:var(--accent-cyan); font-weight:800;">${cIdx + 1}.</span>
+                    <div style="min-width:0;">
+                        <div style="font-weight:700; color:#fff;">${escapeHtml(c.title)}</div>
+                        ${c.description ? `<div class="desc-multiline" style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(c.description)}</div>` : ''}
+                    </div>
+                </div>
+            `).join('');
+
+            checklistSectionHtml = `
+                <div class="tpl-detail-subbox">
+                    <span class="tpl-detail-subbox-label">📋 Checklist (${checklist.length})</span>
+                    ${chkItemsHtml}
+                </div>
+            `;
+        }
+
+        const blockCard = document.createElement('div');
+        blockCard.className = 'tpl-detail-block-card';
+        blockCard.style.setProperty('--item-accent', cat.color);
+        blockCard.innerHTML = `
+            <div class="tpl-detail-block-head">
+                <div style="min-width:0;">
+                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                        <span class="time-pill">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
+                        <span class="font-mono" style="font-size:0.82rem; font-weight:800; color:#d8b4fe;">${formatHours(durHrs)}</span>
+                        <span style="font-size:0.98rem; font-weight:800; color:#fff;">${escapeHtml(b.label)}</span>
+                    </div>
+                    <div style="display:flex; align-items:center; gap:0.45rem; margin-top:0.35rem; font-size:0.84rem; color:var(--text-secondary);">
+                        <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
+                        <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
+                    </div>
+                </div>
+                <button type="button" onclick="editBlockFromTemplateModal('${tpl.id}', '${b.id}')" class="btn btn-secondary btn-sm">Edit Block</button>
+            </div>
+            ${splitsSectionHtml}
+            ${checklistSectionHtml}
+        `;
+        listEl.appendChild(blockCard);
+    });
+}
 
 // ==========================================================================
 // CATEGORY SUBCATEGORY BREAKDOWN MODAL (INTERACTIVE SVG DONUT + DETAIL BOX)
@@ -1601,15 +1983,6 @@ const SUB_PIE_PALETTE = [
     '#14b8a6', '#f97316', '#8b5cf6', '#eab308',
     '#06b6d4', '#fb7185'
 ];
-
-function escapePieHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
 
 function polarToCartesian(cx, cy, radius, angleInDegrees) {
     const angleInRadians = (angleInDegrees - 90) * Math.PI / 180.0;
@@ -1630,18 +2003,48 @@ function describeSvgArc(cx, cy, radius, startAngle, endAngle) {
     return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
+function getCategoryLoggedHoursForTenure(catId) {
+    let total = 0;
+    const tStart = appData.tenure.start ? new Date(appData.tenure.start).getTime() : null;
+    const tEnd = appData.tenure.end ? new Date(appData.tenure.end).getTime() : null;
+    appData.tasks.forEach(t => {
+        const f = new Date(t.from);
+        const to = new Date(t.to);
+        if (!isNaN(f) && !isNaN(to) && to > f) {
+            const os = tStart ? Math.max(f.getTime(), tStart) : f.getTime();
+            const oe = tEnd ? Math.min(to.getTime(), tEnd) : to.getTime();
+            if (oe <= os) return;
+            const hrs = (oe - os) / 3600000;
+            if (Array.isArray(t.splits)) {
+                t.splits.forEach(s => {
+                    if (s.categoryId === catId) total += hrs * ((parseFloat(s.percentage) || 0) / 100);
+                });
+            } else if (t.categoryId === catId) {
+                total += hrs;
+            }
+        }
+    });
+    return total;
+}
+
 function openCategoryBreakdownModal(catId) {
     activeBreakdownModalCatId = catId;
     hoveredPieSubId = null;
     pinnedPieSubId = null;
+
+    // Auto-select Planned only once on open if category has 0 logged hours and >0 planned budget
+    const metrics = calculateMetrics();
+    const loggedHrs = getCategoryLoggedHoursForTenure(catId);
+    const plannedHrs = metrics.categoryBudgets[catId] || 0;
+    activeModalPieMode = (loggedHrs <= 0.001 && plannedHrs > 0) ? 'planned' : 'logged';
+
     const modal = document.getElementById('categoryBreakdownModal');
     if (!modal) return;
     modal.classList.remove('hidden');
     renderCategoryBreakdownModalContent();
 
-    const currentTab = typeof activeTabId !== 'undefined' ? activeTabId : 'analytics';
-    if (!history.state || history.state.modal !== 'categoryBreakdown') {
-        history.pushState({ tab: currentTab, modal: 'categoryBreakdown' }, '', `#${currentTab}-breakdown`);
+    if (typeof pushModalHistory === 'function') {
+        pushModalHistory('categoryBreakdown');
     }
 }
 
@@ -1683,7 +2086,6 @@ function updatePieSelectionUI(scrollToBar = false) {
     const activeId = hoveredPieSubId || pinnedPieSubId;
     const activeItem = activeId ? subItems.find(i => i.id === activeId) : null;
 
-    // 1. Update SVG slice highlight, thickness, glow & dimming
     document.querySelectorAll('#modalPieChartContainer .pie-slice-arc').forEach(pathEl => {
         const subId = pathEl.dataset.subId;
         const isMatch = activeItem && subId === activeItem.id;
@@ -1692,14 +2094,13 @@ function updatePieSelectionUI(scrollToBar = false) {
         pathEl.style.filter = isMatch ? `drop-shadow(0 0 7px ${activeItem.color})` : 'none';
     });
 
-    // 2. Update Donut Centre Readout
     const centerLabel = document.getElementById('modalPieCenterLabel');
     if (centerLabel) {
         if (activeItem) {
             const activeVal = Math.max(0, mode === 'logged' ? activeItem.logged : activeItem.planned);
             const sharePct = chartTotal > 0 ? ((activeVal / chartTotal) * 100).toFixed(1) : '0.0';
             centerLabel.innerHTML = `
-                <span class="pie-center-sub" style="color:${activeItem.color};" title="${escapePieHtml(activeItem.name)}">${escapePieHtml(activeItem.name)}</span>
+                <span class="pie-center-sub" style="color:${activeItem.color};" title="${escapeHtml(activeItem.name)}">${escapeHtml(activeItem.name)}</span>
                 <span class="font-mono pie-center-val">${formatHours(activeVal)}</span>
                 <span class="font-mono pie-center-pct">${sharePct}% ${mode}</span>
             `;
@@ -1711,7 +2112,6 @@ function updatePieSelectionUI(scrollToBar = false) {
         }
     }
 
-    // 3. Update Live Slice Details Box
     const detailBox = document.getElementById('modalPieDetailBox');
     if (detailBox) {
         if (activeItem) {
@@ -1738,7 +2138,7 @@ function updatePieSelectionUI(scrollToBar = false) {
                     <div class="pie-detail-title">
                         <span class="color-dot" style="background-color:${activeItem.color}; flex-shrink:0;"></span>
                         <span>
-                            <span class="pie-detail-cat-prefix">${escapePieHtml(cat.name)} ➔ </span>${escapePieHtml(activeItem.name)}
+                            <span class="pie-detail-cat-prefix">${escapeHtml(cat.name)} ➔ </span>${escapeHtml(activeItem.name)}
                         </span>
                     </div>
                     ${pinnedPieSubId ? `<button type="button" onclick="clearPieSliceSelection()" class="btn btn-secondary btn-sm" style="padding:0.15rem 0.45rem; font-size:0.7rem;">Reset</button>` : ''}
@@ -1770,7 +2170,6 @@ function updatePieSelectionUI(scrollToBar = false) {
         }
     }
 
-    // 4. Sync Legend Highlight
     document.querySelectorAll('#modalPieLegend .pie-legend-item').forEach(legEl => {
         const subId = legEl.dataset.subId;
         const isMatch = activeItem && subId === activeItem.id;
@@ -1778,7 +2177,6 @@ function updatePieSelectionUI(scrollToBar = false) {
         legEl.classList.toggle('is-dimmed', Boolean(activeItem && !isMatch));
     });
 
-    // 5. Sync Right-Side Subcategory Progress Bars
     let activeBarEl = null;
     document.querySelectorAll('#modalSubcategoryBarsList .breakdown-card').forEach(barEl => {
         const subId = barEl.dataset.subId;
@@ -1842,7 +2240,7 @@ function renderCategoryBreakdownModalContent() {
             if (overlapEnd <= overlapStart) return;
             const totalTaskHours = (overlapEnd - overlapStart) / (1000 * 60 * 60);
 
-            if (Array.isArray(t.splits) && t.splits.length > 0) {
+            if (Array.isArray(t.splits)) {
                 t.splits.forEach(s => {
                     if (s.categoryId === cat.id) {
                         const sId = (s.subcategoryId && subLoggedMap[s.subcategoryId] !== undefined)
@@ -1862,10 +2260,6 @@ function renderCategoryBreakdownModalContent() {
 
     const totalCatLogged = Object.values(subLoggedMap).reduce((a, b) => a + b, 0);
     const totalCatBudget = metrics.categoryBudgets[cat.id] || 0;
-
-    if (totalCatLogged === 0 && totalCatBudget > 0 && activeModalPieMode === 'logged') {
-        activeModalPieMode = 'planned';
-    }
 
     const modalCard = document.getElementById('categoryModalCard');
     if (modalCard) {
@@ -1890,15 +2284,6 @@ function renderCategoryBreakdownModalContent() {
     pieContainer.innerHTML = '';
     legendContainer.innerHTML = '';
     barsContainer.innerHTML = '';
-
-    // Auto-create detail box if not yet added in index.html
-    let detailBox = document.getElementById('modalPieDetailBox');
-    if (!detailBox && pieContainer.parentElement) {
-        detailBox = document.createElement('div');
-        detailBox.id = 'modalPieDetailBox';
-        detailBox.className = 'pie-detail-box';
-        pieContainer.insertAdjacentElement('afterend', detailBox);
-    }
 
     const subItems = subs.map((sub, idx) => {
         const logged = subLoggedMap[sub.id] || 0;
@@ -1938,7 +2323,6 @@ function renderCategoryBreakdownModalContent() {
             const endAngle = cumulativeAngle + sweepAngle;
             cumulativeAngle = endAngle;
 
-            // Leave a thin 0.8-deg crisp gap when multiple slices exist
             const hasGap = visibleSlices.length > 1 && sweepAngle > 2.2;
             const drawStart = hasGap ? startAngle + 0.4 : startAngle;
             const drawEnd = hasGap ? endAngle - 0.4 : endAngle;
@@ -1957,7 +2341,6 @@ function renderCategoryBreakdownModalContent() {
             <div id="modalPieCenterLabel" class="pie-center-label"></div>
         `;
 
-        // Clicking empty donut area clears any pinned slice
         const svgEl = document.getElementById('modalPieSvg');
         if (svgEl) {
             svgEl.addEventListener('click', () => {
@@ -1965,7 +2348,6 @@ function renderCategoryBreakdownModalContent() {
             });
         }
 
-        // Attach hover & tap/click handlers to every SVG slice
         pieContainer.querySelectorAll('.pie-slice-arc').forEach(pathEl => {
             bindPieInteractiveHandlers(pathEl, pathEl.dataset.subId, true);
         });
@@ -1982,25 +2364,31 @@ function renderCategoryBreakdownModalContent() {
         leg.innerHTML = `
             <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
                 <span class="color-dot" style="background-color:${item.color}; width:0.7rem; height:0.7rem;"></span>
-                <span style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapePieHtml(item.name)}</span>
+                <span style="color:#fff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(item.name)}</span>
             </div>
             <span class="font-mono" style="color:var(--text-secondary); font-weight:700;">${sharePct}%</span>
         `;
         bindPieInteractiveHandlers(leg, item.id, true);
         legendContainer.appendChild(leg);
 
-        let barPct = item.planned > 0 ? Math.min(100, (item.logged / item.planned) * 100) : (item.logged > 0 ? 100 : 0);
-        barPct = item.planned - item.logged < 0 ? 100 : barPct;
+        let barPct = 0;
+        if (item.planned > 0) {
+            barPct = Math.min(100, (item.logged / item.planned) * 100);
+        } else if (item.logged > 0) {
+            barPct = 100;
+        }
 
         const barCard = document.createElement('div');
-        barCard.className = 'breakdown-card';
+        barCard.className = 'breakdown-card sortable-item';
+        barCard.dataset.id = item.id;
         barCard.dataset.subId = item.id;
         barCard.style.setProperty('--item-accent', item.color);
         barCard.innerHTML = `
             <div class="breakdown-top">
                 <span class="breakdown-name-group">
+                    <span class="drag-handle" title="Drag to reorder" onclick="event.stopPropagation()">⋮⋮</span>
                     <span class="color-dot" style="background-color: ${item.color}"></span>
-                    <span>${escapePieHtml(item.name)}</span>
+                    <span>${escapeHtml(item.name)}</span>
                 </span>
                 <span class="font-mono breakdown-hours">
                     ${formatHours(item.logged)} / ${formatHours(item.planned)}

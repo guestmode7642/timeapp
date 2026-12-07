@@ -1,13 +1,30 @@
 import crypto from 'crypto';
 
+const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2 MB safety cap
+
+function timingSafeEqualHex(hexA, hexB) {
+    if (typeof hexA !== 'string' || typeof hexB !== 'string') return false;
+    if (hexA.length !== hexB.length || hexA.length === 0) return false;
+    try {
+        const bufA = Buffer.from(hexA, 'hex');
+        const bufB = Buffer.from(hexB, 'hex');
+        if (bufA.length !== bufB.length || bufA.length === 0) return false;
+        return crypto.timingSafeEqual(bufA, bufB);
+    } catch {
+        return false;
+    }
+}
+
 export default async function handler(req, res) {
     const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
     const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-    const SECRET = process.env.AUTH_SECRET || REDIS_TOKEN || 'time-ledger-secret-key';
 
     if (!REDIS_URL || !REDIS_TOKEN) {
         return res.status(500).json({ error: 'Redis environment variables not configured in Vercel.' });
     }
+
+    const SECRET = process.env.AUTH_SECRET
+        || crypto.createHash('sha256').update(`time-ledger-auth:${REDIS_TOKEN}`).digest('hex');
 
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
@@ -20,7 +37,18 @@ export default async function handler(req, res) {
             },
             body: JSON.stringify(commandArray)
         });
-        return response.json();
+
+        let payload;
+        try {
+            payload = await response.json();
+        } catch {
+            throw new Error(`Redis returned invalid JSON (HTTP ${response.status}).`);
+        }
+
+        if (!response.ok || payload.error) {
+            throw new Error(payload.error || `Redis command failed (HTTP ${response.status}).`);
+        }
+        return payload;
     }
 
     function hashPassword(password, salt) {
@@ -37,23 +65,29 @@ export default async function handler(req, res) {
         const lastDot = token.lastIndexOf('.');
         const username = token.slice(0, lastDot);
         const sig = token.slice(lastDot + 1);
+        if (!/^[a-z0-9_.-]{3,30}$/.test(username)) return null;
         const expectedSig = crypto.createHmac('sha256', SECRET).update(username).digest('hex');
-        return sig === expectedSig ? username : null;
+        return timingSafeEqualHex(sig, expectedSig) ? username : null;
     }
 
     try {
-        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        let body = {};
+        if (typeof req.body === 'string') {
+            body = req.body ? JSON.parse(req.body) : {};
+        } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+        }
 
         // 1. SIGNUP / LOGIN ACTION (POST without auth token)
         if (req.method === 'POST' && (body.action === 'login' || body.action === 'signup')) {
-            const rawUser = (body.username || '').trim().toLowerCase();
-            const password = body.password || '';
+            const rawUser = String(body.username || '').trim().toLowerCase();
+            const password = String(body.password || '');
 
             if (!/^[a-z0-9_.-]{3,30}$/.test(rawUser)) {
                 return res.status(400).json({ error: 'Username must be 3–30 characters (letters, numbers, _ . -).' });
             }
-            if (password.length < 4) {
-                return res.status(400).json({ error: 'Password must be at least 4 characters.' });
+            if (password.length < 4 || password.length > 128) {
+                return res.status(400).json({ error: 'Password must be 4–128 characters.' });
             }
 
             const authKey = `user:${rawUser}:auth`;
@@ -77,7 +111,7 @@ export default async function handler(req, res) {
                     return res.status(404).json({ error: 'Account not found. Please Sign Up first.' });
                 }
                 const attemptHash = hashPassword(password, existingAuth.salt);
-                if (attemptHash !== existingAuth.passwordHash) {
+                if (!timingSafeEqualHex(attemptHash, existingAuth.passwordHash)) {
                     return res.status(401).json({ error: 'Incorrect password.' });
                 }
 
@@ -90,7 +124,7 @@ export default async function handler(req, res) {
 
         // 2. AUTHENTICATED DATA SYNC (GET & POST)
         const authHeader = req.headers.authorization || '';
-        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+        const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
         const username = verifyToken(token);
 
         if (!username) {
@@ -106,12 +140,22 @@ export default async function handler(req, res) {
         }
 
         if (req.method === 'POST') {
-            await redisCmd(['SET', userDataKey, JSON.stringify(body.data || body)]);
+            const dataPayload = body.data !== undefined ? body.data : body;
+            if (!dataPayload || typeof dataPayload !== 'object' || Array.isArray(dataPayload)) {
+                return res.status(400).json({ error: 'Invalid sync payload.' });
+            }
+
+            const serialized = JSON.stringify(dataPayload);
+            if (Buffer.byteLength(serialized, 'utf8') > MAX_PAYLOAD_BYTES) {
+                return res.status(413).json({ error: 'Sync payload exceeds maximum allowed size.' });
+            }
+
+            await redisCmd(['SET', userDataKey, serialized]);
             return res.status(200).json({ ok: true });
         }
 
         return res.status(405).json({ error: 'Method not allowed' });
     } catch (err) {
-        return res.status(500).json({ error: err.message });
+        return res.status(500).json({ error: err.message || 'Internal server error' });
     }
 }

@@ -1,12 +1,12 @@
-const CACHE_NAME = 'time-ledger-pwa-v9';
+const CACHE_NAME = 'time-ledger-pwa-v10';
 const APP_SHELL = [
     '/',
     '/index.html',
-    '/styles.css',
-    '/state.js',
-    '/render.js',
-    '/handlers.js',
-    '/manifest.json'
+    '/styles.css?v=5',
+    '/state.js?v=5',
+    '/render.js?v=5',
+    '/handlers.js?v=5',
+    '/manifest.json?v=4'
 ];
 
 self.addEventListener('install', event => {
@@ -24,9 +24,30 @@ self.addEventListener('activate', event => {
     );
 });
 
-// Instant Cache-First for UI files + Background Update; Network-Only for /api/sync
+// Network-First for HTML navigations (instant updates on reload #1);
+// Stale-While-Revalidate for versioned static assets; Network-Only for /api/
 self.addEventListener('fetch', event => {
     if (event.request.method !== 'GET' || event.request.url.includes('/api/')) {
+        return;
+    }
+
+    const url = new URL(event.request.url);
+    const isNavigation = event.request.mode === 'navigate'
+        || url.pathname === '/'
+        || url.pathname.endsWith('/index.html');
+
+    if (isNavigation) {
+        event.respondWith(
+            fetch(event.request)
+                .then(networkResponse => {
+                    if (networkResponse && networkResponse.status === 200) {
+                        const clone = networkResponse.clone();
+                        caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
+                    }
+                    return networkResponse;
+                })
+                .catch(() => caches.match(event.request).then(res => res || caches.match('/index.html')))
+        );
         return;
     }
 
@@ -42,7 +63,6 @@ self.addEventListener('fetch', event => {
                 })
                 .catch(() => cachedResponse);
 
-            // Return cached UI immediately for 0ms startup, or wait for network on very first visit
             return cachedResponse || networkFetch;
         })
     );

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#090d18">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
@@ -11,8 +11,8 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
-    <link rel="manifest" href="/manifest.json?v=3">
-    <link rel="stylesheet" href="styles.css?v=4">
+    <link rel="manifest" href="/manifest.json?v=4">
+    <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 
@@ -59,7 +59,10 @@
                         <span class="eyebrow-pill">📅 Today's Planned Schedule</span>
                         <h2 class="banner-title" id="todayTemplateName">No template mapped for today</h2>
                     </div>
-                    <div class="date-chip" id="todayDateStr"></div>
+                    <div class="btn-row">
+                        <button type="button" id="todayViewTemplateBtn" onclick="openActiveTodayTemplateModal()" class="btn btn-secondary btn-sm hidden">👁️ View Full Day</button>
+                        <div class="date-chip" id="todayDateStr"></div>
+                    </div>
                 </div>
 
                 <div id="todayTimetableList" class="timetable-grid">
@@ -86,12 +89,18 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">⏱️ Log Time Block</h3>
-                        <p class="panel-sub">Record completed hours or split across categories with live sliders.</p>
+                        <p class="panel-sub">Record completed hours or split across any number of categories.</p>
                     </div>
-                    <span class="tag-indigo">Primary Action</span>
+                    <span class="tag-indigo" id="logModeBadge">Primary Action</span>
                 </div>
 
                 <form id="taskLogForm" onsubmit="handleTaskSubmit(event)" class="stack-md">
+                    <!-- Schedule Block / Partial-Log / Edit Reminder Banner -->
+                    <div id="logContextBanner" class="log-context-banner hidden">
+                        <span id="logContextBannerText"></span>
+                        <button type="button" onclick="cancelLogForm()" class="btn btn-secondary btn-sm">Dismiss</button>
+                    </div>
+
                     <div class="form-grid-2">
                         <div>
                             <label class="form-label" for="logFromTime">From Time</label>
@@ -128,24 +137,20 @@
                         <textarea id="logNote" rows="2" placeholder="Details or notes..." class="form-input"></textarea>
                     </div>
 
-                    <!-- Optional Split / Efficiency Toggle with Sliders -->
+                    <!-- Unlimited Split Allocation Section -->
                     <div class="split-container">
                         <div class="split-header">
                             <label class="checkbox-label" for="enableSplitToggle">
                                 <input type="checkbox" id="enableSplitToggle" onchange="toggleSplitSection(this)" class="form-checkbox">
-                                <span>Split across multiple categories / Noise?</span>
+                                <span>Split across multiple categories / partial log?</span>
                             </label>
-                            <span class="split-hint">Dynamic allocation sliders</span>
+                            <span class="split-hint">Unlimited splits • Unassigned hours stay free</span>
                         </div>
 
                         <div id="splitSection" class="split-body hidden">
                             <div class="split-count-bar">
-                                <span class="form-label-inline">Number of Category Splits:</span>
-                                <select id="splitCountSelect" onchange="rebuildSplitRows()" class="form-select-sm">
-                                    <option value="1">2 Categories</option>
-                                    <option value="2">3 Categories</option>
-                                    <option value="3">4 Categories</option>
-                                </select>
+                                <span class="form-label-inline">Category Splits (<span id="logSplitCountBadge">2</span>)</span>
+                                <button type="button" onclick="addLogSplitRow()" class="btn btn-secondary btn-sm">+ Add Split</button>
                             </div>
 
                             <div id="dynamicSplitRows" class="stack-sm">
@@ -153,15 +158,18 @@
                             </div>
 
                             <div class="split-footer">
-                                <span>Unassigned / Noise Remainder:</span>
-                                <span id="bufferRemainderLabel" class="remainder-val warning">100%</span>
+                                <div>
+                                    <span>Unallocated Time (Kept Free):</span>
+                                    <div class="split-footer-note">Left free to assign later — not auto-credited to Unassigned.</div>
+                                </div>
+                                <span id="bufferRemainderLabel" class="remainder-val warning">0 hrs (0%)</span>
                             </div>
                         </div>
                     </div>
 
                     <div class="form-actions" style="gap: 0.5rem;">
                         <button type="button" id="cancelLogBtn" onclick="cancelLogForm()" class="btn btn-secondary">Cancel</button>
-                        <button type="submit" class="btn btn-primary">Commit Time Block ✦</button>
+                        <button type="submit" id="logSubmitBtn" class="btn btn-primary">Commit Time Block ✦</button>
                     </div>
                 </form>
             </div>
@@ -171,7 +179,7 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">📜 Logged History</h3>
-                        <p class="panel-sub">Latest entries first — scroll inside to inspect older logs.</p>
+                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
                     </div>
                     <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
                 </div>
@@ -341,7 +349,7 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">📊 Category Breakdown</h3>
-                        <p class="panel-sub">Click any card to view subcategory distribution.</p>
+                        <p class="panel-sub">Click any card to view subcategory distribution. Drag ⋮⋮ to reorder.</p>
                     </div>
                 </div>
                 <div id="categoryBreakdownList" class="cards-grid-3">
@@ -438,7 +446,7 @@
                         <div class="panel-header">
                             <div>
                                 <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
-                                <p class="panel-sub">Search, duplicate, or edit your configured day templates.</p>
+                                <p class="panel-sub">Click <strong>View</strong> to inspect full timeline, splits &amp; checklists. Drag ⋮⋮ to reorder.</p>
                             </div>
                         </div>
                         <div class="search-input-wrap">
@@ -456,7 +464,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">2. Add Hourly Block To Template</h3>
-                            <p class="panel-sub">Assign time windows, optional category splits, and routine checklists.</p>
+                            <p class="panel-sub">Assign time windows, unlimited category splits, and routine checklists.</p>
                         </div>
                     </div>
                     <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
@@ -502,25 +510,20 @@
                             <input type="text" id="blockLabel" placeholder="e.g. Office Hours / Morning Routine" required class="form-input">
                         </div>
 
-                        <!-- Optional Template Block Split -->
+                        <!-- Optional Unlimited Template Block Split -->
                         <div class="split-container">
                             <div class="split-header">
                                 <label class="checkbox-label" for="enableBlockSplitToggle">
                                     <input type="checkbox" id="enableBlockSplitToggle" onchange="toggleBlockSplitSection(this)" class="form-checkbox">
                                     <span>Split block across categories / subcategories?</span>
                                 </label>
-                                <span class="split-hint">Allocate exact hrs/mins or %</span>
+                                <span class="split-hint">Unlimited splits • Exact hrs/mins or %</span>
                             </div>
 
                             <div id="blockSplitSection" class="split-body hidden">
                                 <div class="split-count-bar">
-                                    <span class="form-label-inline">Number of Splits:</span>
-                                    <select id="blockSplitCountSelect" onchange="rebuildBlockSplitRows()" class="form-select-sm">
-                                        <option value="1">2 Categories</option>
-                                        <option value="2">3 Categories</option>
-                                        <option value="3">4 Categories</option>
-                                        <option value="4">5 Categories</option>
-                                    </select>
+                                    <span class="form-label-inline">Category Splits (<span id="blockSplitCountBadge">2</span>)</span>
+                                    <button type="button" onclick="addBlockSplitRow()" class="btn btn-secondary btn-sm">+ Add Split</button>
                                 </div>
 
                                 <div id="dynamicBlockSplitRows" class="stack-sm">
@@ -528,8 +531,8 @@
                                 </div>
 
                                 <div class="split-footer">
-                                    <span>Unassigned / Buffer Remainder:</span>
-                                    <span id="blockBufferRemainderLabel" class="remainder-val warning">100%</span>
+                                    <span>Unallocated Block Time (Kept Free):</span>
+                                    <span id="blockBufferRemainderLabel" class="remainder-val warning">0 hrs (0%)</span>
                                 </div>
                             </div>
                         </div>
@@ -589,7 +592,7 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">3. Manage Categories</h3>
-                        <p class="panel-sub">Create life buckets with colour themes and subcategories.</p>
+                        <p class="panel-sub">Create life buckets with colour themes and reorderable subcategories.</p>
                     </div>
                 </div>
                 <form id="categoryForm" onsubmit="handleCategorySubmit(event)" class="stack-md">
@@ -646,7 +649,7 @@
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">Configured Categories</h3>
-                        <p class="panel-sub">Budgets automatically calculate from your mapped schedule templates.</p>
+                        <p class="panel-sub">Budgets automatically calculate from your mapped schedule templates. Drag ⋮⋮ to reorder.</p>
                     </div>
                 </div>
                 <div id="categoryListContainer" class="cards-grid-3">
@@ -655,6 +658,67 @@
             </div>
 
         </section>
+
+        <!-- ================= LOG DETAILS MODAL ================= -->
+        <div id="logDetailModal" class="modal-backdrop hidden" onclick="handleLogDetailBackdropClick(event)">
+            <div id="logDetailCard" class="modal-card" style="max-width: 660px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+                            <span id="logDetailDot" class="color-dot"></span>
+                            <h3 class="panel-title" id="logDetailTitle">Log Details</h3>
+                            <span class="counter-pill" id="logDetailStatusBadge">100% Allocated</span>
+                        </div>
+                        <p class="panel-sub font-mono" id="logDetailTimeSub" style="margin-top:0.25rem;"></p>
+                    </div>
+                    <button type="button" onclick="closeLogDetailModal()" class="btn-icon-delete">✕</button>
+                </div>
+
+                <div id="logDetailDesc" class="sub-panel desc-multiline hidden" style="font-size:0.9rem; color:var(--text-secondary);"></div>
+
+                <div id="logDetailProgressBar" class="stacked-split-bar">
+                    <!-- Visual proportional split bar populated dynamically -->
+                </div>
+
+                <div id="logDetailSplitsList" class="stack-sm" style="max-height: 45vh; overflow-y: auto; padding-right: 0.2rem;">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <div class="form-actions" style="gap: 0.5rem;">
+                    <button type="button" onclick="closeLogDetailModal()" class="btn btn-secondary">Close</button>
+                    <button type="button" id="logDetailEditBtn" class="btn btn-primary">✏️ Edit / Assign Hours</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= FULL TEMPLATE INSPECTOR MODAL ================= -->
+        <div id="templateDetailModal" class="modal-backdrop hidden" onclick="handleTemplateDetailBackdropClick(event)">
+            <div id="tplDetailCard" class="modal-card" style="max-width: 780px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.55rem; flex-wrap:wrap;">
+                            <span id="tplDetailDot" class="color-dot"></span>
+                            <h3 class="panel-title" id="tplDetailTitle">Template Overview</h3>
+                            <span class="counter-pill" id="tplDetailSummaryBadge">0 hrs scheduled</span>
+                        </div>
+                        <p class="panel-sub" style="margin-top:0.2rem;">Full timeline view — time windows, category splits, and checklists.</p>
+                    </div>
+                    <button type="button" onclick="closeTemplateDetailModal()" class="btn-icon-delete">✕</button>
+                </div>
+
+                <div id="tplDetailCatSummary" class="tpl-summary-pills">
+                    <!-- Category totals populated dynamically -->
+                </div>
+
+                <div id="tplDetailBlocksList" class="stack-md" style="max-height: 58vh; overflow-y: auto; padding-right: 0.25rem;">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <div class="form-actions">
+                    <button type="button" onclick="closeTemplateDetailModal()" class="btn btn-secondary">Close</button>
+                </div>
+            </div>
+        </div>
 
         <!-- ================= CATEGORY SUBCATEGORY BREAKDOWN MODAL ================= -->
         <div id="categoryBreakdownModal" class="modal-backdrop hidden" onclick="handleModalBackdropClick(event)">
@@ -673,14 +737,14 @@
 
                 <!-- Chart Mode Switcher -->
                 <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.65rem;">
-                    <span class="form-label" style="margin-bottom:0;">Subcategory Distribution &amp; Progress</span>
+                    <span class="form-label" style="margin-bottom:0;">Subcategory Distribution &amp; Progress (Drag ⋮⋮ to reorder)</span>
                     <div class="btn-row">
                         <button type="button" id="pieModeLoggedBtn" onclick="switchModalPieMode('logged')" class="btn btn-secondary btn-sm">🔥 Logged Share</button>
                         <button type="button" id="pieModePlannedBtn" onclick="switchModalPieMode('planned')" class="btn btn-secondary btn-sm">📅 Planned Budget</button>
                     </div>
                 </div>
 
-                <div class="modal-Variable-grid">
+                <div class="modal-split-grid">
                     <!-- Left: SVG Donut / Pie Chart & Legend -->
                     <div class="sub-panel" style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.1rem;">
                         <div id="modalPieChartContainer" class="pie-chart-wrap">
@@ -701,7 +765,8 @@
                 </div>
             </div>
         </div>
-<!-- ================= FULL BLOCK CHECKLIST MODAL ================= -->
+
+        <!-- ================= FULL BLOCK CHECKLIST MODAL ================= -->
         <div id="blockChecklistModal" class="modal-backdrop hidden" onclick="handleChecklistModalBackdropClick(event)">
             <div class="modal-card" style="max-width: 620px;">
                 <div class="panel-header">
@@ -730,7 +795,8 @@
                 </div>
             </div>
         </div>
-<!-- ================= PUSH CHECKLIST TO TEMPLATES MODAL ================= -->
+
+        <!-- ================= PUSH CHECKLIST TO TEMPLATES MODAL ================= -->
         <div id="pushChecklistModal" class="modal-backdrop hidden" onclick="handlePushModalBackdropClick(event)">
             <div class="modal-card" style="max-width: 600px;">
                 <div class="panel-header">
@@ -765,6 +831,7 @@
                 </div>
             </div>
         </div>
+
         <!-- ================= USER AUTH MODAL (SHOWN ONLY IF LOGGED OUT) ================= -->
         <div id="authModal" class="modal-backdrop hidden">
             <div class="modal-card" style="max-width: 440px;">
@@ -801,8 +868,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=4"></script>
-    <script src="render.js?v=4"></script>
-    <script src="handlers.js?v=4"></script>
+    <script src="state.js?v=5"></script>
+    <script src="render.js?v=5"></script>
+    <script src="handlers.js?v=5"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@
 let activeTodayTemplateId = null;
 let activeLogDetailId = null;
 let activeTemplateDetailId = null;
+let activeDayInspectorDateStr = null;
 
 function renderApp() {
     const metrics = calculateMetrics();
@@ -49,6 +50,12 @@ function renderApp() {
     renderTaskQueueList();
     renderTodayChecklists();
 
+    // Keep Discipline Calendar live when Analytics tab is visible
+    const analyticsTab = document.getElementById('tab-analytics');
+    if (analyticsTab && !analyticsTab.classList.contains('hidden')) {
+        renderCalendarMatrix();
+    }
+
     // Auto-fill From Time only when empty (ignores 0-duration Action Task completion logs)
     const fromInput = document.getElementById('logFromTime');
     if (fromInput && !fromInput.value) {
@@ -63,23 +70,79 @@ function renderApp() {
     // Keep open inspection modals synced after edits
     if (activeLogDetailId) renderLogDetailModalContent();
     if (activeTemplateDetailId) renderTemplateDetailModalContent();
+    if (activeDayInspectorDateStr) renderDayInspectorModalContent();
 }
 
 function renderTodayBanner() {
     const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    document.getElementById('todayDateStr').innerText = now.toLocaleDateString('en-US', {
+    const todayStr = getLocalDateKey(now);
+    const viewDateStr = getEffectiveViewDateStr();
+    const isViewingToday = (viewDateStr === todayStr);
+
+    const [vy, vm, vd] = viewDateStr.split('-').map(Number);
+    const viewDateObj = new Date(vy, vm - 1, vd);
+    const readableLong = viewDateObj.toLocaleDateString('en-US', {
         weekday: 'long',
         year: 'numeric',
         month: 'short',
         day: 'numeric'
     });
 
+    const dateChipEl = document.getElementById('todayDateStr');
+    if (dateChipEl) dateChipEl.innerText = readableLong;
+
+    const dateInputEl = document.getElementById('activeViewDateInput');
+    if (dateInputEl && dateInputEl.value !== viewDateStr) {
+        dateInputEl.value = viewDateStr;
+    }
+
+    const eyebrowEl = document.getElementById('todayBannerEyebrow');
+    if (eyebrowEl) {
+        eyebrowEl.innerText = isViewingToday
+            ? "📅 Today's Planned Schedule"
+            : `📅 Planned Schedule • ${formatDateKeyReadable(viewDateStr)}`;
+    }
+
+    const pastBanner = document.getElementById('pastDayBanner');
+    const pastBannerText = document.getElementById('pastDayBannerText');
+    if (pastBanner && pastBannerText) {
+        if (isViewingToday) {
+            pastBanner.classList.add('hidden');
+        } else {
+            pastBanner.classList.remove('hidden');
+            const prefix = viewDateStr < todayStr ? '🕰️ Viewing past day:' : '🔮 Viewing upcoming day:';
+            pastBannerText.innerText = `${prefix} ${formatDateKeyReadable(viewDateStr)} — checklists and block logs apply to this date.`;
+        }
+    }
+
+    // Live / Historical Discipline Pill
+    const discPill = document.getElementById('todayDisciplinePill');
+    const dayDisc = calculateDayDiscipline(viewDateStr);
+    if (discPill) {
+        if (dayDisc.hasScore && !dayDisc.isFuture) {
+            const col = getDisciplineColor(dayDisc.score);
+            discPill.classList.remove('hidden');
+            discPill.innerText = isViewingToday
+                ? `🎯 ${dayDisc.score}% Live`
+                : `🎯 ${dayDisc.score}% Discipline`;
+            discPill.style.color = col.text;
+            discPill.style.borderColor = col.border;
+            discPill.style.backgroundColor = col.badgeBg;
+            discPill.style.boxShadow = `0 0 12px ${col.glow}`;
+            discPill.style.cursor = 'pointer';
+            discPill.title = 'Click to view full discipline breakdown for this date';
+            discPill.onclick = () => openDayInspectorModal(viewDateStr);
+        } else {
+            discPill.classList.add('hidden');
+            discPill.onclick = null;
+        }
+    }
+
     const timetableContainer = document.getElementById('todayTimetableList');
     const viewTplBtn = document.getElementById('todayViewTemplateBtn');
     timetableContainer.innerHTML = '';
 
-    const tplId = appData.dayMappings[todayStr];
+    const tplId = appData.dayMappings[viewDateStr];
     if (tplId) {
         const tpl = appData.templates.find(t => t.id === tplId);
         if (tpl) {
@@ -115,8 +178,8 @@ function renderTodayBanner() {
                 let blockEndMins = endH * 60 + endM;
                 if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
 
-                const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
-                const progress = getScheduleBlockProgress(todayStr, b.start, b.end);
+                const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+                const progress = getScheduleBlockProgress(viewDateStr, b.start, b.end);
                 const isCompleted = progress.isCompleted;
                 const isPartial = !isCompleted && progress.coveredHrs > 0.001;
 
@@ -125,7 +188,7 @@ function renderTodayBanner() {
                 div.style.setProperty('--item-accent', cat.color);
 
                 if (!isCompleted) {
-                    div.onclick = () => prefillLogFromBlock(todayStr, b.start, b.end, b.categoryId, b.label, b.id);
+                    div.onclick = () => prefillLogFromBlock(viewDateStr, b.start, b.end, b.categoryId, b.label, b.id);
                 } else {
                     div.style.cursor = 'default';
                 }
@@ -162,8 +225,10 @@ function renderTodayBanner() {
 
     activeTodayTemplateId = null;
     if (viewTplBtn) viewTplBtn.classList.add('hidden');
-    document.getElementById('todayTemplateName').innerText = 'No schedule template mapped for today';
-    timetableContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a schedule template to today's date in the <strong>Analytics</strong> tab to view your timetable here.</div>`;
+    document.getElementById('todayTemplateName').innerText = isViewingToday
+        ? 'No schedule template mapped for today'
+        : `No template mapped for ${formatDateKeyReadable(viewDateStr)}`;
+    timetableContainer.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a schedule template to this date in the <strong>Analytics</strong> tab (switch calendar to <strong>Map Templates</strong>).</div>`;
 }
 
 function populateSubcategorySelect(selectEl, categoryId, selectedSubId = 'sub_general') {
@@ -189,11 +254,32 @@ function renderCategoryDraftSubcategories() {
     if (!container) return;
     container.innerHTML = '';
 
+    // Always display built-in 'General' row with discipline opt-out toggle (non-draggable)
+    const generalCounted = (typeof currentCategoryGeneralDiscipline === 'undefined')
+        ? true
+        : (currentCategoryGeneralDiscipline !== false);
+
+    const genRow = document.createElement('div');
+    genRow.className = 'template-block-row';
+    genRow.innerHTML = `
+        <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
+            <span style="font-weight:700; color:var(--text-secondary);">Default: General</span>
+            <span class="discipline-excluded-badge">Auto-included</span>
+        </div>
+        <div class="btn-row">
+            <button type="button" onclick="toggleGeneralSubcategoryDiscipline()" class="discipline-toggle-pill ${generalCounted ? '' : 'is-off'}" title="Toggle whether General counts toward Discipline Score">
+                ${generalCounted ? '🎯 Counted' : '○ Excluded'}
+            </button>
+        </div>
+    `;
+    container.appendChild(genRow);
+
     if (!currentCategoryDraftSubcategories || currentCategoryDraftSubcategories.length === 0) {
         return;
     }
 
     currentCategoryDraftSubcategories.forEach((sub, idx) => {
+        const isCounted = sub.countInDiscipline !== false;
         const div = document.createElement('div');
         div.className = 'template-block-row sortable-item';
         div.dataset.id = sub.id;
@@ -203,6 +289,9 @@ function renderCategoryDraftSubcategories() {
                 <span style="font-weight:700; color:#fff;"><span class="sortable-index">${idx + 1}.</span>${escapeHtml(sub.name)}</span>
             </div>
             <div class="btn-row">
+                <button type="button" onclick="toggleDraftSubcategoryDiscipline('${sub.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this subcategory counts toward Discipline Score">
+                    ${isCounted ? '🎯 Counted' : '○ Excluded'}
+                </button>
                 <button type="button" onclick="openSubcategoryEntryBox('${sub.id}')" class="btn btn-secondary btn-sm">Edit</button>
                 <button type="button" onclick="deleteDraftSubcategory('${sub.id}')" class="btn-icon-delete">✕</button>
             </div>
@@ -245,8 +334,12 @@ function renderCategorySelectAndList() {
         const customSubs = subs.filter(s => s.id !== 'sub_general');
         const subPillsHtml = customSubs.length > 0
             ? `<div class="sub-pills-row">
-                ${customSubs.map(s => `<span class="split-badge">${escapeHtml(s.name)}</span>`).join('')}
+                ${customSubs.map(s => `<span class="split-badge" ${s.countInDiscipline === false ? 'style="opacity:0.65;" title="Excluded from Discipline Score"' : ''}>${escapeHtml(s.name)}${s.countInDiscipline === false ? ' ○' : ''}</span>`).join('')}
                </div>`
+            : '';
+
+        const catExcludedBadge = cat.countInDiscipline === false
+            ? ` <span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>`
             : '';
 
         const card = document.createElement('div');
@@ -258,7 +351,10 @@ function renderCategorySelectAndList() {
                 <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
                 <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
                 <div style="min-width:0;">
-                    <h4 class="item-card-title">${escapeHtml(cat.name)}</h4>
+                    <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                        <h4 class="item-card-title">${escapeHtml(cat.name)}</h4>
+                        ${catExcludedBadge}
+                    </div>
                     ${cat.description ? `<p class="desc-multiline item-card-desc">${escapeHtml(cat.description)}</p>` : ''}
                     ${subPillsHtml}
                 </div>
@@ -766,8 +862,34 @@ function renderTaskQueueList() {
     });
 }
 
+// ==========================================================================
+// DISCIPLINE CALENDAR & DAY MAPPER (DUAL-MODE + LIQUID RED-TO-GREEN TILES)
+// ==========================================================================
+
 function renderCalendarMatrix() {
     const container = document.getElementById('calendarGridView');
+    const modeDiscBtn = document.getElementById('calModeDisciplineBtn');
+    const modeMapBtn = document.getElementById('calModeMapBtn');
+    const mapControls = document.getElementById('calendarMapControls');
+    const panelTitle = document.getElementById('calendarPanelTitle');
+    const panelSub = document.getElementById('calendarPanelSub');
+
+    const isDisciplineMode = (calendarViewMode !== 'map');
+
+    if (modeDiscBtn) modeDiscBtn.classList.toggle('active', isDisciplineMode);
+    if (modeMapBtn) modeMapBtn.classList.toggle('active', !isDisciplineMode);
+    if (mapControls) mapControls.classList.toggle('hidden', isDisciplineMode);
+    if (panelTitle) {
+        panelTitle.innerText = isDisciplineMode
+            ? '2. Discipline Calendar & History'
+            : '2. Calendar Day Mapper';
+    }
+    if (panelSub) {
+        panelSub.innerText = isDisciplineMode
+            ? 'Liquid fill swings from Red (0%) to Green (100%). Click any date to inspect score, edit past checklists, or edit logs.'
+            : 'Click dates to select, then assign a schedule template below.';
+    }
+
     const startStr = appData.tenure.start;
     const endStr = appData.tenure.end;
 
@@ -796,14 +918,47 @@ function renderCalendarMatrix() {
     }
 
     container.innerHTML = '';
+    const todayKey = getLocalDateKey();
 
     for (let ym in monthsMap) {
         const [y, m] = ym.split('-');
-        const monthName = new Date(y, m - 1, 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+        const yearNum = Number(y);
+        const monthIdx = Number(m) - 1;
+        const monthName = new Date(yearNum, monthIdx, 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+        const monthStats = calculateMonthDiscipline(yearNum, monthIdx);
 
         const monthDiv = document.createElement('div');
         monthDiv.className = 'calendar-month-card';
-        monthDiv.innerHTML = `<h4 class="calendar-month-title">${escapeHtml(monthName)}</h4>`;
+
+        let monthBadgeHtml = `<span class="month-score-pill">No scored days</span>`;
+        let monthChipsHtml = '';
+
+        if (monthStats.hasData) {
+            const mCol = getDisciplineColor(monthStats.avgScore);
+            monthBadgeHtml = `
+                <span class="month-score-pill" style="color:${mCol.text}; border-color:${mCol.border}; background:${mCol.badgeBg}; box-shadow:0 0 12px ${mCol.glow};">
+                    🎯 ${monthStats.avgScore}%${monthStats.usingLiveTodayOnly ? ' Live' : ''}
+                </span>
+            `;
+
+            const chips = [];
+            if (monthStats.avgPlanPct !== null) {
+                chips.push(`<span class="month-stat-chip">Plan: ${monthStats.avgPlanPct}%</span>`);
+            }
+            if (monthStats.avgChecklistPct !== null) {
+                chips.push(`<span class="month-stat-chip">Checks: ${monthStats.avgChecklistPct}%</span>`);
+            }
+            chips.push(`<span class="month-stat-chip">≥70%: ${monthStats.consistentDays}/${monthStats.evaluatedDaysCount}d</span>`);
+            monthChipsHtml = `<div class="month-stat-chips">${chips.join('')}</div>`;
+        }
+
+        monthDiv.innerHTML = `
+            <div class="month-discipline-head">
+                <h4 class="calendar-month-title" style="margin:0;">${escapeHtml(monthName)}</h4>
+                ${monthBadgeHtml}
+            </div>
+            ${monthChipsHtml}
+        `;
 
         const grid = document.createElement('div');
         grid.className = 'calendar-grid';
@@ -826,40 +981,92 @@ function renderCalendarMatrix() {
             const day = String(dateObj.getDate()).padStart(2, '0');
             const dateKey = `${year}-${month}-${day}`;
 
-            const now = new Date();
-            const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
             const isToday = (dateKey === todayKey);
             const isPast = (dateKey < todayKey);
-
             const dayNum = dateObj.getDate();
+
             const assignedTplId = appData.dayMappings[dateKey];
             let tplColor = '#334155';
+            let tplName = '';
 
             if (assignedTplId) {
                 const tpl = appData.templates.find(t => t.id === assignedTplId);
-                if (tpl) tplColor = tpl.color;
+                if (tpl) {
+                    tplColor = tpl.color;
+                    tplName = tpl.name;
+                }
             }
 
-            const isSelected = selectedDatesSet.has(dateKey);
-
             const dayBox = document.createElement('div');
-            dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${(isPast && !isSelected && !isToday) ? 'is-past' : ''}`;
-            dayBox.style.backgroundColor = assignedTplId ? `${tplColor}26` : 'var(--bg-input)';
 
-            dayBox.innerHTML = `
-                <span class="day-num">${dayNum}</span>
-                <span class="tpl-indicator-bar" style="background-color: ${tplColor}"></span>
-            `;
+            if (isDisciplineMode) {
+                const disc = calculateDayDiscipline(dateKey);
+                dayBox.className = `calendar-day-tile is-discipline-tile ${isToday ? 'is-today' : ''}`;
 
-            dayBox.onclick = () => {
-                if (selectedDatesSet.has(dateKey)) {
-                    selectedDatesSet.delete(dateKey);
+                if (disc.hasScore && !disc.isFuture) {
+                    const col = getDisciplineColor(disc.score);
+                    dayBox.style.backgroundColor = 'var(--bg-input)';
+                    dayBox.style.borderColor = isToday ? '#fbbf24' : col.border;
+                    if (!isToday && disc.score >= 85) {
+                        dayBox.style.boxShadow = `0 0 12px ${col.glow}`;
+                    }
+
+                    const fillBorderTop = disc.score > 0 ? `border-top: 2px solid ${col.waterline};` : '';
+                    dayBox.innerHTML = `
+                        <div class="day-liquid-fill" style="height:${disc.score}%; background: linear-gradient(to top, ${col.fillBottom}, ${col.fillTop}); ${fillBorderTop}"></div>
+                        <div class="day-tile-content">
+                            <div class="day-tile-top-row">
+                                <span class="day-num">${dayNum}</span>
+                                ${isToday ? '<span class="day-live-dot" title="Today (Live Score)"></span>' : ''}
+                            </div>
+                            <span class="day-score-pct" style="color:${col.text};">${disc.score}%</span>
+                            <span class="tpl-indicator-bar" style="background-color: ${tplColor}; opacity:0.85;"></span>
+                        </div>
+                    `;
+
+                    const tooltipParts = [`${formatDateKeyReadable(dateKey)} • ${disc.score}% Discipline`];
+                    if (disc.planPct !== null) tooltipParts.push(`Plan ${disc.planPct}%`);
+                    if (disc.checklistPct !== null) tooltipParts.push(`Checks ${disc.checklistPct}%`);
+                    dayBox.title = `${tooltipParts.join(' • ')} (Click to inspect & edit)`;
                 } else {
-                    selectedDatesSet.add(dateKey);
+                    dayBox.style.backgroundColor = assignedTplId ? `${tplColor}1f` : 'var(--bg-input)';
+                    const subMarker = disc.isFuture
+                        ? (assignedTplId ? 'Plan' : '—')
+                        : '—';
+                    dayBox.innerHTML = `
+                        <div class="day-tile-content">
+                            <div class="day-tile-top-row">
+                                <span class="day-num" style="color:${disc.isFuture ? 'var(--text-secondary)' : 'var(--text-muted)'};">${dayNum}</span>
+                                ${isToday ? '<span class="day-live-dot" title="Today"></span>' : ''}
+                            </div>
+                            <span class="day-score-neutral">${subMarker}</span>
+                            <span class="tpl-indicator-bar" style="background-color: ${tplColor};"></span>
+                        </div>
+                    `;
+                    dayBox.title = `${formatDateKeyReadable(dateKey)}${tplName ? ` • ${tplName}` : ' • No template'} (Click to inspect & edit)`;
                 }
-                renderCalendarMatrix();
-                updateAssignmentBar();
-            };
+
+                dayBox.onclick = () => openDayInspectorModal(dateKey);
+            } else {
+                const isSelected = selectedDatesSet.has(dateKey);
+                dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${(isPast && !isSelected && !isToday) ? 'is-past' : ''}`;
+                dayBox.style.backgroundColor = assignedTplId ? `${tplColor}26` : 'var(--bg-input)';
+
+                dayBox.innerHTML = `
+                    <span class="day-num">${dayNum}</span>
+                    <span class="tpl-indicator-bar" style="background-color: ${tplColor}"></span>
+                `;
+
+                dayBox.onclick = () => {
+                    if (selectedDatesSet.has(dateKey)) {
+                        selectedDatesSet.delete(dateKey);
+                    } else {
+                        selectedDatesSet.add(dateKey);
+                    }
+                    renderCalendarMatrix();
+                    updateAssignmentBar();
+                };
+            }
 
             grid.appendChild(dayBox);
         });
@@ -873,11 +1080,13 @@ function renderCalendarMatrix() {
 }
 
 function updateAssignmentBar() {
-    document.getElementById('selectedCountText').innerText = `${selectedDatesSet.size} days selected`;
+    const el = document.getElementById('selectedCountText');
+    if (el) el.innerText = `${selectedDatesSet.size} days selected`;
 }
 
 function renderAssignButtons() {
     const container = document.getElementById('assignButtonsContainer');
+    if (!container) return;
     container.innerHTML = '';
 
     if (appData.templates.length === 0) {
@@ -900,6 +1109,257 @@ function renderAssignButtons() {
     clearBtn.innerText = 'Clear Mappings';
     clearBtn.onclick = () => assignSelectedDays(null);
     container.appendChild(clearBtn);
+}
+
+// ==========================================================================
+// DAY DISCIPLINE INSPECTOR & PAST-DAY EDITOR MODAL RENDERER
+// ==========================================================================
+
+function renderDayInspectorModalContent() {
+    if (!activeDayInspectorDateStr) return;
+    const dateStr = activeDayInspectorDateStr;
+    const disc = calculateDayDiscipline(dateStr);
+    const tpl = disc.template;
+
+    const card = document.getElementById('dayInspectorCard');
+    const dot = document.getElementById('dayInspectorTplDot');
+    const titleEl = document.getElementById('dayInspectorTitle');
+    const tplBadge = document.getElementById('dayInspectorTplBadge');
+    const subEl = document.getElementById('dayInspectorSub');
+    const bodyEl = document.getElementById('dayInspectorBody');
+
+    const scoreCol = (disc.hasScore && !disc.isFuture) ? getDisciplineColor(disc.score) : null;
+
+    if (card) {
+        card.style.borderTop = `4px solid ${scoreCol ? scoreCol.solid : (tpl ? tpl.color : '#6366f1')}`;
+    }
+    if (dot) dot.style.backgroundColor = tpl ? tpl.color : '#475569';
+    if (titleEl) {
+        titleEl.innerText = `${formatDateKeyReadable(dateStr)}${disc.isToday ? ' (Today)' : ''}`;
+    }
+    if (tplBadge) tplBadge.innerText = tpl ? tpl.name : 'No Template Mapped';
+    if (subEl) {
+        if (disc.isToday) subEl.innerText = `${dateStr} • Live climbing score — edits update immediately.`;
+        else if (disc.isPast) subEl.innerText = `${dateStr} • Past day — tick checklists or edit/add time logs below.`;
+        else subEl.innerText = `${dateStr} • Upcoming scheduled day.`;
+    }
+
+    if (!bodyEl) return;
+    bodyEl.innerHTML = '';
+
+    // 1. Hero Score Summary Card
+    const heroDiv = document.createElement('div');
+    heroDiv.className = 'day-inspector-hero';
+
+    const badgeStyle = scoreCol
+        ? `border-color:${scoreCol.border}; background:${scoreCol.badgeBg}; box-shadow:0 0 18px ${scoreCol.glow};`
+        : '';
+    const scoreDisplay = (disc.hasScore && !disc.isFuture) ? `${disc.score}%` : '—';
+    const scoreTextColor = scoreCol ? scoreCol.text : 'var(--text-muted)';
+    const scoreSubLabel = disc.isFuture
+        ? 'Upcoming'
+        : (disc.hasScore ? (disc.isToday ? 'Live Score' : 'Discipline') : 'Not Scored');
+
+    const planPctVal = disc.planPct !== null ? disc.planPct : 0;
+    const planCol = disc.planPct !== null ? getDisciplineColor(disc.planPct) : null;
+    const chkPctVal = disc.checklistPct !== null ? disc.checklistPct : 0;
+    const chkCol = disc.checklistPct !== null ? getDisciplineColor(disc.checklistPct) : null;
+
+    const planWeightNote = (disc.planPct !== null && disc.checklistPct !== null) ? ' (65% wt)' : (disc.planPct !== null ? ' (100% wt)' : '');
+    const chkWeightNote = (disc.planPct !== null && disc.checklistPct !== null) ? ' (35% wt)' : (disc.checklistPct !== null ? ' (100% wt)' : '');
+
+    heroDiv.innerHTML = `
+        <div class="day-score-badge-lg" style="${badgeStyle}">
+            <span class="day-score-badge-num" style="color:${scoreTextColor};">${scoreDisplay}</span>
+            <span class="day-score-badge-sub">${scoreSubLabel}</span>
+        </div>
+        <div class="day-pillar-grid">
+            <div class="day-pillar-card">
+                <div class="day-pillar-top">
+                    <span>⏱️ Flexible Plan${planWeightNote}</span>
+                    <strong class="font-mono" style="color:${planCol ? planCol.text : 'var(--text-muted)'};">${disc.planPct !== null ? `${disc.planPct}%` : '—'}</strong>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" style="width:${planPctVal}%; background:${planCol ? planCol.solid : '#334155'};"></div>
+                </div>
+                <div style="font-size:0.75rem; color:var(--text-secondary);">
+                    ${disc.plannedHrs > 0.001
+                        ? `${formatHours(disc.matchedHrs)} matched / ${formatHours(disc.plannedHrs)} planned`
+                        : 'No scored planned hours for this day.'}
+                </div>
+            </div>
+            <div class="day-pillar-card">
+                <div class="day-pillar-top">
+                    <span>✅ Checklists${chkWeightNote}</span>
+                    <strong class="font-mono" style="color:${chkCol ? chkCol.text : 'var(--text-muted)'};">${disc.checklistPct !== null ? `${disc.checklistPct}%` : '—'}</strong>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" style="width:${chkPctVal}%; background:${chkCol ? chkCol.solid : '#334155'};"></div>
+                </div>
+                <div style="font-size:0.75rem; color:var(--text-secondary);">
+                    ${disc.totalChecklist > 0
+                        ? `${disc.doneChecklist} / ${disc.totalChecklist} scored checklist item(s) done`
+                        : 'No scored checklist items for this day.'}
+                </div>
+            </div>
+        </div>
+    `;
+    bodyEl.appendChild(heroDiv);
+
+    // 2. Editable Checklists Section
+    const blocks = tpl && Array.isArray(tpl.blocks)
+        ? [...tpl.blocks].sort((a, b) => a.start.localeCompare(b.start))
+        : [];
+
+    const allDayChecklists = [];
+    blocks.forEach(b => {
+        const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+        (b.checklist || []).forEach(chk => {
+            allDayChecklists.push({ tplId: tpl.id, block: b, cat, chk });
+        });
+    });
+
+    if (allDayChecklists.length > 0) {
+        const chkSection = document.createElement('div');
+        chkSection.className = 'stack-sm';
+        const doneAll = allDayChecklists.filter(x => Array.isArray(x.chk.completedDates) && x.chk.completedDates.includes(dateStr)).length;
+
+        chkSection.innerHTML = `
+            <div class="inspector-section-title">
+                <span>✅ Checklists for ${escapeHtml(dateStr)}</span>
+                <span class="counter-pill">${doneAll} / ${allDayChecklists.length} Done</span>
+            </div>
+        `;
+
+        allDayChecklists.forEach(entry => {
+            const isDone = Array.isArray(entry.chk.completedDates) && entry.chk.completedDates.includes(dateStr);
+            const isCounted = isChecklistItemCountedInDiscipline(entry.chk);
+            const row = document.createElement('div');
+            row.className = `checklist-item-row ${isDone ? 'is-done' : ''}`;
+            row.innerHTML = `
+                <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
+                    <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
+                        ${isDone ? 'checked' : ''}
+                        onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.block.id}', '${entry.chk.id}', '${dateStr}')">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                            <span class="checklist-item-title">${escapeHtml(entry.chk.title)}</span>
+                            ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
+                        </div>
+                        <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.1rem;">
+                            <span class="font-mono">${escapeHtml(entry.block.start)}-${escapeHtml(entry.block.end)}</span> • ${escapeHtml(entry.block.label)} (${escapeHtml(entry.cat.name)})
+                        </div>
+                        ${entry.chk.description ? `<div class="checklist-item-desc">${escapeHtml(entry.chk.description)}</div>` : ''}
+                    </div>
+                </label>
+            `;
+            chkSection.appendChild(row);
+        });
+        bodyEl.appendChild(chkSection);
+    }
+
+    // 3. Planned Schedule Blocks Section
+    if (blocks.length > 0) {
+        const blocksSection = document.createElement('div');
+        blocksSection.className = 'stack-sm';
+        blocksSection.innerHTML = `
+            <div class="inspector-section-title">
+                <span>📅 Planned Blocks (${blocks.length})</span>
+                <span style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Click Log to record for this date</span>
+            </div>
+        `;
+
+        blocks.forEach(b => {
+            const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+            const prog = getScheduleBlockProgress(dateStr, b.start, b.end);
+            const isDone = prog.isCompleted;
+            const isPartial = !isDone && prog.coveredHrs > 0.001;
+
+            const row = document.createElement('div');
+            row.className = 'inspector-log-row';
+            row.style.setProperty('--item-accent', cat.color);
+
+            let actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${escapeHtml(b.label).replace(/'/g, '&#39;')}', '${b.id}')" class="btn btn-secondary btn-sm">Log ➔</button>`;
+            if (isDone) {
+                actionBtnHtml = `<span class="done-chip">Done ✓</span>`;
+            } else if (isPartial) {
+                actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${escapeHtml(b.label).replace(/'/g, '&#39;')}', '${b.id}')" class="btn btn-amber btn-sm">Log ${formatHours(prog.remainingHrs)} ➔</button>`;
+            }
+
+            row.innerHTML = `
+                <div style="min-width:0; flex:1;">
+                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                        <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
+                        <span class="font-mono" style="font-size:0.78rem; color:var(--accent-cyan); font-weight:800;">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
+                        <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(b.label)}</strong>
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.15rem;">
+                        ${escapeHtml(cat.name)} • ${formatHours(prog.coveredHrs)} / ${formatHours(prog.totalHrs)} logged
+                    </div>
+                </div>
+                <div class="btn-row" style="flex-shrink:0;">
+                    ${actionBtnHtml}
+                </div>
+            `;
+            blocksSection.appendChild(row);
+        });
+        bodyEl.appendChild(blocksSection);
+    }
+
+    // 4. Time Logs Recorded on This Date
+    const dayLogs = getTasksForDate(dateStr);
+    const logsSection = document.createElement('div');
+    logsSection.className = 'stack-sm';
+    logsSection.innerHTML = `
+        <div class="inspector-section-title">
+            <span>📜 Time Logs on ${escapeHtml(dateStr)} (${dayLogs.length})</span>
+            <button type="button" onclick="prefillBlankLogForDate('${dateStr}')" class="btn btn-secondary btn-sm">+ Log Time</button>
+        </div>
+    `;
+
+    if (dayLogs.length === 0) {
+        logsSection.innerHTML += `<div class="empty-state">No time blocks logged for this date yet.</div>`;
+    } else {
+        dayLogs.forEach(t => {
+            const activeSplits = Array.isArray(t.splits)
+                ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
+                : [];
+            const primaryCatId = activeSplits.length > 0 ? activeSplits[0].categoryId : t.categoryId;
+            const cat = appData.categories.find(c => c.id === primaryCatId) || { name: 'Category', color: '#71717a' };
+            const isPoint = (t.from === t.to);
+            const totalHrs = isPoint ? 0 : Math.max(0, (new Date(t.to) - new Date(t.from)) / 3600000);
+            const allocPct = isPoint ? 100 : getTaskAllocatedPct(t);
+            const allocHrs = totalHrs * (allocPct / 100);
+            const unallocHrs = Math.max(0, totalHrs - allocHrs);
+            const hasUnalloc = !isPoint && (100 - allocPct) > 0.05 && Math.round(unallocHrs * 60) > 0;
+
+            const row = document.createElement('div');
+            row.className = 'inspector-log-row';
+            row.style.setProperty('--item-accent', cat.color);
+            row.innerHTML = `
+                <div style="min-width:0; flex:1;">
+                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                        <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
+                        <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(t.title || t.note || 'Logged Block')}</strong>
+                        <span class="font-mono" style="font-size:0.78rem; color:#d8b4fe; font-weight:800;">
+                            ${isPoint ? 'Completed ✓' : (hasUnalloc ? `${formatHours(allocHrs)} / ${formatHours(totalHrs)}` : formatHours(totalHrs))}
+                        </span>
+                        ${hasUnalloc ? `<span class="unallocated-pill">⏳ ${formatHours(unallocHrs)} left</span>` : ''}
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.18rem;">
+                        ${escapeHtml(cat.name)} • <span class="font-mono">${escapeHtml(formatLogTimestampRange(t.from, t.to))}</span>
+                    </div>
+                </div>
+                <div class="btn-row" style="flex-shrink:0;">
+                    <button type="button" onclick="openLogDetailModal('${t.id}')" class="btn btn-view btn-sm">View</button>
+                    ${!isPoint ? `<button type="button" onclick="editLogFromDayInspector('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>` : ''}
+                    <button type="button" onclick="deleteTask('${t.id}')" class="btn-icon-delete" title="Delete log">✕</button>
+                </div>
+            `;
+            logsSection.appendChild(row);
+        });
+    }
+    bodyEl.appendChild(logsSection);
 }
 
 // ==========================================================================
@@ -1357,7 +1817,7 @@ function updateBlockSplitMath() {
 }
 
 // ==========================================================================
-// CHECKLIST RENDERERS (DRAFT, TODAY CARDS, FULL MODAL)
+// CHECKLIST RENDERERS (DRAFT, TODAY/SELECTED DAY CARDS, FULL MODAL)
 // ==========================================================================
 
 function renderBlockDraftChecklist() {
@@ -1367,6 +1827,7 @@ function renderBlockDraftChecklist() {
 
     if (currentBlockDraftChecklist && currentBlockDraftChecklist.length > 0) {
         currentBlockDraftChecklist.forEach((item, idx) => {
+            const isCounted = item.countInDiscipline !== false;
             const div = document.createElement('div');
             div.className = 'template-block-row sortable-item';
             div.dataset.id = item.id;
@@ -1381,6 +1842,9 @@ function renderBlockDraftChecklist() {
                     </div>
                 </div>
                 <div class="btn-row">
+                    <button type="button" onclick="toggleDraftChecklistDiscipline('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this checklist item counts toward Discipline Score">
+                        ${isCounted ? '🎯' : '○ Off'}
+                    </button>
                     <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
                     <button type="button" onclick="deleteDraftChecklistItem('${item.id}')" class="btn-icon-delete">✕</button>
                 </div>
@@ -1396,6 +1860,7 @@ function renderBlockDraftChecklist() {
 
 function renderTodayChecklists() {
     const container = document.getElementById('todayChecklistContainer');
+    const titleEl = document.getElementById('todayChecklistTitle');
     const subEl = document.getElementById('checklistTemplateSub');
     const countEl = document.getElementById('checklistProgressCount');
     if (!container) return;
@@ -1403,26 +1868,35 @@ function renderTodayChecklists() {
     container.innerHTML = '';
 
     const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const tplId = appData.dayMappings[todayStr];
+    const todayStr = getLocalDateKey(now);
+    const viewDateStr = getEffectiveViewDateStr();
+    const isViewingToday = (viewDateStr === todayStr);
+
+    if (titleEl) {
+        titleEl.innerText = isViewingToday
+            ? "✅ Today's Template Checklist"
+            : `✅ Checklist • ${formatDateKeyReadable(viewDateStr)}`;
+    }
+
+    const tplId = appData.dayMappings[viewDateStr];
 
     if (!tplId) {
-        if (subEl) subEl.innerText = 'No schedule template mapped for today.';
+        if (subEl) subEl.innerText = isViewingToday ? 'No schedule template mapped for today.' : `No schedule template mapped for ${viewDateStr}.`;
         if (countEl) countEl.innerText = '0 / 0 Done';
-        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a template to today's date in the <strong>Analytics</strong> tab to view its checklist here.</div>`;
+        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">Map a template to this date in the <strong>Analytics</strong> tab to view its checklist here.</div>`;
         return;
     }
 
     const tpl = appData.templates.find(t => t.id === tplId);
     if (!tpl) {
-        if (subEl) subEl.innerText = 'No schedule template mapped for today.';
+        if (subEl) subEl.innerText = 'No template found for this date.';
         if (countEl) countEl.innerText = '0 / 0 Done';
-        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No template found for today.</div>`;
+        container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;">No template found for this date.</div>`;
         return;
     }
 
     if (subEl) {
-        subEl.innerHTML = `Active Template: <strong style="color:#fff;">${escapeHtml(tpl.name)}</strong> (${todayStr})`;
+        subEl.innerHTML = `Active Template: <strong style="color:#fff;">${escapeHtml(tpl.name)}</strong> (${viewDateStr})`;
     }
 
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
@@ -1440,7 +1914,7 @@ function renderTodayChecklists() {
         const blockStartMins = startH * 60 + startM;
         let blockEndMins = endH * 60 + endM;
         if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
-        const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+        const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
 
         const cat = appData.categories.find(c => c.id === block.categoryId) || {
             id: block.categoryId,
@@ -1449,7 +1923,7 @@ function renderTodayChecklists() {
         };
 
         const entries = block.checklist.map(chk => {
-            const isDone = Array.isArray(chk.completedDates) && chk.completedDates.includes(todayStr);
+            const isDone = Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr);
             totalItems++;
             if (isDone) completedItems++;
             return { tplId: tpl.id, blockId: block.id, chk, isDone };
@@ -1496,22 +1970,28 @@ function renderTodayChecklists() {
         if (pendingEntries.length === 0) {
             bodyHtml = `<div class="checklist-done-banner">✅ All ${group.entries.length} checks done!</div>`;
         } else {
-            bodyHtml = visibleEntries.map(entry => `
-                <div class="checklist-item-row">
-                    <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}', '${todayStr}')">
-                        <div style="min-width:0;">
-                            <div class="checklist-item-title">${escapeHtml(entry.chk.title)}</div>
-                            ${entry.chk.description ? `<div class="checklist-item-desc">${escapeHtml(entry.chk.description)}</div>` : ''}
+            bodyHtml = visibleEntries.map(entry => {
+                const isCounted = isChecklistItemCountedInDiscipline(entry.chk);
+                return `
+                    <div class="checklist-item-row">
+                        <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
+                            <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
+                                onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}', '${viewDateStr}')">
+                            <div style="min-width:0;">
+                                <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                                    <span class="checklist-item-title">${escapeHtml(entry.chk.title)}</span>
+                                    ${!isCounted ? '<span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>' : ''}
+                                </div>
+                                ${entry.chk.description ? `<div class="checklist-item-desc">${escapeHtml(entry.chk.description)}</div>` : ''}
+                            </div>
+                        </label>
+                        <div class="btn-row" style="flex-shrink:0;">
+                            <button onclick="jumpToEditChecklistItem('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                            <button onclick="deleteChecklistItemFromToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}')" class="btn-icon-delete">✕</button>
                         </div>
-                    </label>
-                    <div class="btn-row" style="flex-shrink:0;">
-                        <button onclick="jumpToEditChecklistItem('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                        <button onclick="deleteChecklistItemFromToday('${entry.tplId}', '${entry.blockId}', '${entry.chk.id}')" class="btn-icon-delete">✕</button>
                     </div>
-                </div>
-            `).join('');
+                `;
+            }).join('');
         }
 
         let footerText = `View all & reorder (${group.entries.length})`;
@@ -1572,7 +2052,9 @@ function renderBlockChecklistModalContent() {
     }
 
     const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayStr = getLocalDateKey(now);
+    const viewDateStr = getEffectiveViewDateStr();
+    const isViewingToday = (viewDateStr === todayStr);
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
     const [startH, startM] = block.start.split(':').map(Number);
@@ -1580,7 +2062,7 @@ function renderBlockChecklistModalContent() {
     const blockStartMins = startH * 60 + startM;
     let blockEndMins = endH * 60 + endM;
     if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
-    const isActive = currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+    const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
 
     const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
     const checklist = block.checklist || [];
@@ -1588,7 +2070,7 @@ function renderBlockChecklistModalContent() {
     const allWithStatus = checklist.map((chk, idx) => ({
         chk,
         originalIdx: idx,
-        isDone: Array.isArray(chk.completedDates) && chk.completedDates.includes(todayStr)
+        isDone: Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr)
     }));
 
     const pendingCount = allWithStatus.filter(x => !x.isDone).length;
@@ -1596,7 +2078,7 @@ function renderBlockChecklistModalContent() {
 
     document.getElementById('chkModalDot').style.backgroundColor = cat.color;
     document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
-    document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • Drag ⋮⋮ to reorder`;
+    document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
     document.getElementById('chkModalProgressBadge').innerText = `${doneCount} / ${allWithStatus.length} Done`;
 
     const livePill = document.getElementById('chkModalLivePill');
@@ -1634,6 +2116,7 @@ function renderBlockChecklistModalContent() {
     }
 
     filtered.forEach((item, displayIdx) => {
+        const isCounted = isChecklistItemCountedInDiscipline(item.chk);
         const row = document.createElement('div');
         row.className = `checklist-item-row sortable-item ${item.isDone ? 'is-done' : ''}`;
         row.dataset.id = item.chk.id;
@@ -1643,10 +2126,11 @@ function renderBlockChecklistModalContent() {
                 <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
                     <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
                         ${item.isDone ? 'checked' : ''}
-                        onchange="toggleChecklistItemToday('${tplId}', '${blockId}', '${item.chk.id}', '${todayStr}')">
+                        onchange="toggleChecklistItemToday('${tplId}', '${blockId}', '${item.chk.id}', '${viewDateStr}')">
                     <div style="min-width:0;">
                         <div class="checklist-item-title">
                             <span class="sortable-index">${displayIdx + 1}.</span>${escapeHtml(item.chk.title)}
+                            ${!isCounted ? ' <span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
                         </div>
                         ${item.chk.description ? `<div class="checklist-item-desc">${escapeHtml(item.chk.description)}</div>` : ''}
                     </div>
@@ -1788,6 +2272,7 @@ function renderLogDetailModalContent() {
             editBtn.onclick = () => {
                 const targetId = t.id;
                 closeLogDetailModal();
+                if (activeDayInspectorDateStr) closeDayInspectorModal();
                 editLoggedTask(targetId);
             };
         }
@@ -1865,7 +2350,7 @@ function renderTemplateDetailModalContent() {
         return;
     }
 
-    blocks.forEach((b, idx) => {
+    blocks.forEach(b => {
         const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
         const subs = getCategorySubcategories(cat);
         const subObj = subs.find(s => s.id === (b.subcategoryId || 'sub_general')) || { name: 'General' };
@@ -1928,7 +2413,7 @@ function renderTemplateDetailModalContent() {
                 <div class="tpl-detail-chk-item">
                     <span class="font-mono" style="color:var(--accent-cyan); font-weight:800;">${cIdx + 1}.</span>
                     <div style="min-width:0;">
-                        <div style="font-weight:700; color:#fff;">${escapeHtml(c.title)}</div>
+                        <div style="font-weight:700; color:#fff;">${escapeHtml(c.title)}${c.countInDiscipline === false ? ' <span class="discipline-excluded-badge">○ Not Scored</span>' : ''}</div>
                         ${c.description ? `<div class="desc-multiline" style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(c.description)}</div>` : ''}
                     </div>
                 </div>

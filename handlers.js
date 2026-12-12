@@ -32,6 +32,10 @@ function closeTopModal(fromPopState = false) {
         closeCategoryBreakdownModal(fromPopState);
         return true;
     }
+    if (typeof activeDayInspectorDateStr !== 'undefined' && activeDayInspectorDateStr) {
+        closeDayInspectorModal(fromPopState);
+        return true;
+    }
     return false;
 }
 
@@ -74,6 +78,141 @@ document.addEventListener('keydown', (e) => {
         closeTopModal(false);
     }
 });
+
+// ==========================================================================
+// HYBRID DATE SWITCHER (TAB 1) & DISCIPLINE CALENDAR MODE / INSPECTOR
+// ==========================================================================
+
+function setActiveViewDate(dateStr) {
+    const todayStr = getLocalDateKey();
+    if (!dateStr || dateStr === todayStr) {
+        activeViewDateStr = '';
+    } else {
+        activeViewDateStr = dateStr;
+    }
+    renderTodayBanner();
+    renderTodayChecklists();
+}
+
+function stepActiveViewDate(deltaDays) {
+    const nextKey = shiftDateKey(getEffectiveViewDateStr(), deltaDays);
+    setActiveViewDate(nextKey);
+}
+
+function resetActiveViewDateToToday() {
+    setActiveViewDate('');
+}
+
+function setCalendarViewMode(mode) {
+    calendarViewMode = (mode === 'map') ? 'map' : 'discipline';
+    if (calendarViewMode === 'discipline') {
+        selectedDatesSet.clear();
+    }
+    renderCalendarMatrix();
+}
+
+function openDayInspectorModal(dateStr) {
+    if (!dateStr) return;
+    activeDayInspectorDateStr = dateStr;
+    const modal = document.getElementById('dayInspectorModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    renderDayInspectorModalContent();
+    pushModalHistory('dayInspector');
+}
+
+function closeDayInspectorModal(fromPopState = false) {
+    activeDayInspectorDateStr = null;
+    const modal = document.getElementById('dayInspectorModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'dayInspector') {
+        history.back();
+    }
+}
+
+function handleDayInspectorBackdropClick(event) {
+    if (event.target && event.target.id === 'dayInspectorModal') {
+        closeDayInspectorModal();
+    }
+}
+
+function stepDayInspectorDate(deltaDays) {
+    if (!activeDayInspectorDateStr) return;
+    activeDayInspectorDateStr = shiftDateKey(activeDayInspectorDateStr, deltaDays);
+    renderDayInspectorModalContent();
+}
+
+function openInspectorDateInTodayTab() {
+    if (!activeDayInspectorDateStr) return;
+    const targetDate = activeDayInspectorDateStr;
+    closeDayInspectorModal();
+    setActiveViewDate(targetDate);
+    switchTab('dashboard');
+}
+
+function prefillLogFromDayInspector(dateStr, startTime, endTime, categoryId, fallbackLabel, blockId) {
+    let resolvedLabel = fallbackLabel;
+    const tplId = appData.dayMappings[dateStr];
+    if (tplId && blockId) {
+        const tpl = appData.templates.find(t => t.id === tplId);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
+        if (block && block.label) resolvedLabel = block.label;
+    }
+
+    closeDayInspectorModal();
+    setActiveViewDate(dateStr);
+    switchTab('dashboard');
+    prefillLogFromBlock(dateStr, startTime, endTime, categoryId, resolvedLabel, blockId);
+}
+
+function prefillBlankLogForDate(dateStr) {
+    closeDayInspectorModal();
+    setActiveViewDate(dateStr);
+    switchTab('dashboard');
+
+    editingTaskId = null;
+    isLogPrefilledFromSchedule = false;
+    setLogFormEditMode(false);
+
+    // Suggest start time right after the latest timed log on that date (or 09:00 default)
+    const dayLogs = getTasksForDate(dateStr).filter(t => {
+        const f = new Date(t.from).getTime();
+        const to = new Date(t.to).getTime();
+        return !isNaN(f) && !isNaN(to) && to > f;
+    });
+
+    let fromVal = `${dateStr}T09:00`;
+    let toVal = `${dateStr}T10:00`;
+
+    if (dayLogs.length > 0) {
+        const latestOnDay = dayLogs[dayLogs.length - 1];
+        const latestEnd = new Date(latestOnDay.to);
+        if (getLocalDateKey(latestEnd) === dateStr) {
+            fromVal = toLocalDatetimeString(latestEnd);
+            const plusOneHr = new Date(latestEnd.getTime() + 3600000);
+            toVal = toLocalDatetimeString(plusOneHr);
+        }
+    }
+
+    document.getElementById('logFromTime').value = fromVal;
+    document.getElementById('logToTime').value = toVal;
+    document.getElementById('logTitle').value = '';
+    document.getElementById('logNote').value = '';
+
+    const splitToggle = document.getElementById('enableSplitToggle');
+    const splitSection = document.getElementById('splitSection');
+    if (splitToggle) splitToggle.checked = false;
+    if (splitSection) splitSection.classList.add('hidden');
+
+    showLogContextBanner(`📅 Logging new time block for ${formatDateKeyReadable(dateStr)}.`, false);
+    document.getElementById('logSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('logTitle').focus();
+}
+
+function editLogFromDayInspector(taskId) {
+    closeDayInspectorModal();
+    editLoggedTask(taskId);
+}
 
 // --- Logger Context Banner & Partial/Edit State ---
 let isLogPrefilledFromSchedule = false;
@@ -175,7 +314,7 @@ function editLoggedTask(taskId, scheduleContext = null) {
     document.getElementById('logSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
-// --- Prefill Logger from Today's Timetable Block (Smart Partial-Progress Aware) ---
+// --- Prefill Logger from Timetable Block (Smart Partial-Progress Aware) ---
 function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, blockId = null) {
     const progress = getScheduleBlockProgress(dateStr, startTime, endTime);
 
@@ -255,7 +394,7 @@ function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, bloc
         );
     } else {
         showLogContextBanner(
-            `📅 Logging "${note}" (${startTime} ➔ ${endTime}) — ${formatHours(progress.totalHrs)} to log.`,
+            `📅 Logging "${note}" (${dateStr} • ${startTime} ➔ ${endTime}) — ${formatHours(progress.totalHrs)} to log.`,
             false
         );
     }
@@ -378,11 +517,25 @@ function setFormEditMode(formId, isEditing, updateText, defaultText, onCancel) {
 }
 
 let currentCategoryDraftSubcategories = [];
+let currentCategoryGeneralDiscipline = true;
 let editingDraftSubcategoryId = null;
+
+function toggleGeneralSubcategoryDiscipline() {
+    currentCategoryGeneralDiscipline = !currentCategoryGeneralDiscipline;
+    renderCategoryDraftSubcategories();
+}
+
+function toggleDraftSubcategoryDiscipline(subId) {
+    const sub = currentCategoryDraftSubcategories.find(s => s.id === subId);
+    if (!sub) return;
+    sub.countInDiscipline = (sub.countInDiscipline === false) ? true : false;
+    renderCategoryDraftSubcategories();
+}
 
 function openSubcategoryEntryBox(editSubId = null) {
     const box = document.getElementById('catSubcategoryEntryBox');
     const inp = document.getElementById('subCatNameInput');
+    const discToggle = document.getElementById('subCatDisciplineToggle');
     const btn = document.getElementById('saveSubCatBtn');
     if (!box || !inp) return;
 
@@ -392,11 +545,13 @@ function openSubcategoryEntryBox(editSubId = null) {
         if (sub) {
             editingDraftSubcategoryId = editSubId;
             inp.value = sub.name;
+            if (discToggle) discToggle.checked = (sub.countInDiscipline !== false);
             btn.innerText = 'Update Subcategory ✓';
         }
     } else {
         editingDraftSubcategoryId = null;
         inp.value = '';
+        if (discToggle) discToggle.checked = true;
         btn.innerText = 'Add Subcategory ✓';
     }
     inp.focus();
@@ -408,10 +563,13 @@ function closeSubcategoryEntryBox() {
     editingDraftSubcategoryId = null;
     const inp = document.getElementById('subCatNameInput');
     if (inp) inp.value = '';
+    const discToggle = document.getElementById('subCatDisciplineToggle');
+    if (discToggle) discToggle.checked = true;
 }
 
 function saveDraftSubcategory() {
     const inp = document.getElementById('subCatNameInput');
+    const discToggle = document.getElementById('subCatDisciplineToggle');
     if (!inp) return;
     const name = inp.value.trim();
     if (!name) {
@@ -419,13 +577,19 @@ function saveDraftSubcategory() {
         return;
     }
 
+    const countInDiscipline = discToggle ? discToggle.checked : true;
+
     if (editingDraftSubcategoryId) {
         const sub = currentCategoryDraftSubcategories.find(s => s.id === editingDraftSubcategoryId);
-        if (sub) sub.name = name;
+        if (sub) {
+            sub.name = name;
+            sub.countInDiscipline = countInDiscipline;
+        }
     } else {
         currentCategoryDraftSubcategories.push({
             id: 'sub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
-            name
+            name,
+            countInDiscipline
         });
     }
     closeSubcategoryEntryBox();
@@ -442,10 +606,13 @@ function deleteDraftSubcategory(subId) {
 function cancelCategoryEdit() {
     editingCategoryId = null;
     currentCategoryDraftSubcategories = [];
+    currentCategoryGeneralDiscipline = true;
     closeSubcategoryEntryBox();
-    renderCategoryDraftSubcategories();
     document.getElementById('categoryForm').reset();
+    const catDiscToggle = document.getElementById('catDisciplineToggle');
+    if (catDiscToggle) catDiscToggle.checked = true;
     syncCatColorText('#9333ea');
+    renderCategoryDraftSubcategories();
     setFormEditMode('categoryForm', false, 'Update Category ✓', 'Add Category');
 }
 
@@ -455,6 +622,9 @@ function handleCategorySubmit(e) {
     const descInput = document.getElementById('catDesc');
     const description = descInput ? descInput.value.trim() : '';
     const color = document.getElementById('catColorHex').value.trim();
+    const catDiscToggle = document.getElementById('catDisciplineToggle');
+    const countInDiscipline = catDiscToggle ? catDiscToggle.checked : true;
+
     if (!name) return;
     if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
         alert('Invalid hex color format. Please use a valid hex code like #9333ea.');
@@ -467,8 +637,10 @@ function handleCategorySubmit(e) {
     }
 
     const finalSubcategories = [
-        { id: 'sub_general', name: 'General' },
-        ...currentCategoryDraftSubcategories.filter(s => s.id !== 'sub_general').map(s => ({ ...s }))
+        { id: 'sub_general', name: 'General', countInDiscipline: currentCategoryGeneralDiscipline !== false },
+        ...currentCategoryDraftSubcategories
+            .filter(s => s.id !== 'sub_general')
+            .map(s => ({ ...s, countInDiscipline: s.countInDiscipline !== false }))
     ];
 
     if (editingCategoryId) {
@@ -477,6 +649,7 @@ function handleCategorySubmit(e) {
             cat.name = name;
             cat.description = description;
             cat.color = color;
+            cat.countInDiscipline = countInDiscipline;
             cat.subcategories = finalSubcategories;
 
             const validSubIds = new Set(finalSubcategories.map(s => s.id));
@@ -515,12 +688,14 @@ function handleCategorySubmit(e) {
         cancelCategoryEdit();
     } else {
         const id = 'cat_' + Date.now();
-        appData.categories.push({ id, name, description, color, subcategories: finalSubcategories });
+        appData.categories.push({ id, name, description, color, countInDiscipline, subcategories: finalSubcategories });
         currentCategoryDraftSubcategories = [];
+        currentCategoryGeneralDiscipline = true;
         closeSubcategoryEntryBox();
-        renderCategoryDraftSubcategories();
         document.getElementById('categoryForm').reset();
+        if (catDiscToggle) catDiscToggle.checked = true;
         syncCatColorText('#9333ea');
+        renderCategoryDraftSubcategories();
     }
     saveData();
 }
@@ -537,9 +712,16 @@ function editCategory(id) {
     document.getElementById('catColor').value = cat.color;
     document.getElementById('catColorHex').value = cat.color;
 
-    currentCategoryDraftSubcategories = getCategorySubcategories(cat)
+    const catDiscToggle = document.getElementById('catDisciplineToggle');
+    if (catDiscToggle) catDiscToggle.checked = (cat.countInDiscipline !== false);
+
+    const subs = getCategorySubcategories(cat);
+    const genSub = subs.find(s => s.id === 'sub_general');
+    currentCategoryGeneralDiscipline = genSub ? (genSub.countInDiscipline !== false) : true;
+
+    currentCategoryDraftSubcategories = subs
         .filter(s => s.id !== 'sub_general')
-        .map(s => ({ ...s }));
+        .map(s => ({ ...s, countInDiscipline: s.countInDiscipline !== false }));
     closeSubcategoryEntryBox();
     renderCategoryDraftSubcategories();
 
@@ -1025,6 +1207,7 @@ function duplicateTemplate(id) {
         checklist: (b.checklist || []).map((chk, cIdx) => ({
             ...chk,
             id: 'chk_' + Date.now() + '_' + index + '_' + cIdx + '_' + Math.random().toString(36).substring(2, 5),
+            countInDiscipline: chk.countInDiscipline !== false,
             completedDates: []
         }))
     }));
@@ -1059,10 +1242,18 @@ function deleteTemplate(id) {
 let currentBlockDraftChecklist = [];
 let editingDraftChecklistId = null;
 
+function toggleDraftChecklistDiscipline(itemId) {
+    const item = currentBlockDraftChecklist.find(c => c.id === itemId);
+    if (!item) return;
+    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    renderBlockDraftChecklist();
+}
+
 function openChecklistEntryBox(editItemId = null) {
     const box = document.getElementById('blockChecklistEntryBox');
     const titleInp = document.getElementById('chkItemTitle');
     const descInp = document.getElementById('chkItemDesc');
+    const discToggle = document.getElementById('chkItemDisciplineToggle');
     const saveBtn = document.getElementById('saveChkItemBtn');
     if (!box) return;
 
@@ -1074,12 +1265,14 @@ function openChecklistEntryBox(editItemId = null) {
             editingDraftChecklistId = editItemId;
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
+            if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
             saveBtn.innerText = 'Update Entry ✓';
         }
     } else {
         editingDraftChecklistId = null;
         titleInp.value = '';
         descInp.value = '';
+        if (discToggle) discToggle.checked = true;
         saveBtn.innerText = 'Add Entry ✓';
     }
     titleInp.focus();
@@ -1091,13 +1284,17 @@ function closeChecklistEntryBox() {
     editingDraftChecklistId = null;
     document.getElementById('chkItemTitle').value = '';
     document.getElementById('chkItemDesc').value = '';
+    const discToggle = document.getElementById('chkItemDisciplineToggle');
+    if (discToggle) discToggle.checked = true;
 }
 
 function saveDraftChecklistItem() {
     const titleInp = document.getElementById('chkItemTitle');
     const descInp = document.getElementById('chkItemDesc');
+    const discToggle = document.getElementById('chkItemDisciplineToggle');
     const title = titleInp.value.trim();
     const description = descInp.value.trim();
+    const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
         alert('Please enter a checklist title.');
@@ -1109,12 +1306,14 @@ function saveDraftChecklistItem() {
         if (existing) {
             existing.title = title;
             existing.description = description;
+            existing.countInDiscipline = countInDiscipline;
         }
     } else {
         currentBlockDraftChecklist.push({
             id: 'chk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
+            countInDiscipline,
             completedDates: []
         });
     }
@@ -1232,7 +1431,10 @@ function handleBlockSubmit(e) {
     if (!targetTpl) return;
     if (!targetTpl.blocks) targetTpl.blocks = [];
 
-    const checklistToSave = currentBlockDraftChecklist.map(c => ({ ...c }));
+    const checklistToSave = currentBlockDraftChecklist.map(c => ({
+        ...c,
+        countInDiscipline: c.countInDiscipline !== false
+    }));
 
     if (editingBlockState) {
         const sourceTpl = appData.templates.find(t => t.id === editingBlockState.tplId);
@@ -1332,6 +1534,7 @@ function editBlock(tplId, blockId, focusChecklistId = null) {
 
     currentBlockDraftChecklist = (block.checklist || []).map(c => ({
         ...c,
+        countInDiscipline: c.countInDiscipline !== false,
         completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : []
     }));
     closeChecklistEntryBox();
@@ -1359,7 +1562,7 @@ function deleteBlock(tplId, blockId) {
     }
 }
 
-// --- Today's Checklist Actions ---
+// --- Checklist Actions (Works for Today and Any Past/Selected Date) ---
 function toggleChecklistItemToday(tplId, blockId, chkId, dateKey) {
     const tpl = appData.templates.find(t => t.id === tplId);
     if (!tpl || !tpl.blocks) return;
@@ -1851,6 +2054,7 @@ function makeFreshChecklistClones(items) {
         id: `chk_${nowTs}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
         title: c.title || '',
         description: c.description || '',
+        countInDiscipline: c.countInDiscipline !== false,
         completedDates: []
     }));
 }
@@ -1877,7 +2081,8 @@ function copyDraftChecklist() {
     if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) return;
     copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
         title: c.title || '',
-        description: c.description || ''
+        description: c.description || '',
+        countInDiscipline: c.countInDiscipline !== false
     }));
     updateChecklistClipboardUI();
     showQuickToast(`📋 Copied ${copiedChecklistItems.length} checklist item(s)`);
@@ -1958,7 +2163,8 @@ function copyBlockToForm(tplId, blockId) {
     if (currentBlockDraftChecklist.length > 0) {
         copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
             title: c.title,
-            description: c.description
+            description: c.description,
+            countInDiscipline: c.countInDiscipline !== false
         }));
     }
 
@@ -2228,6 +2434,7 @@ if ('serviceWorker' in navigator) {
 history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
 
 // Initial local render + immediate cloud sync
+renderCategoryDraftSubcategories();
 renderApp();
 pullFromCloud();
 

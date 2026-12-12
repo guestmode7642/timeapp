@@ -59,6 +59,10 @@ function loadInitialAppData() {
 let appData = loadInitialAppData();
 let selectedDatesSet = new Set();
 
+// UI State for Hybrid Past-Day Editing & Calendar Discipline Mode
+let activeViewDateStr = ''; // Empty string = real Today; 'YYYY-MM-DD' = selected date
+let calendarViewMode = 'discipline'; // 'discipline' | 'map'
+
 function hasMeaningfulLocalData(data) {
     if (!data || typeof data !== 'object') return false;
     if (data.updatedAt && data.updatedAt > 0) return true;
@@ -67,6 +71,36 @@ function hasMeaningfulLocalData(data) {
     if (Array.isArray(data.tasksQueue) && data.tasksQueue.length > 0) return true;
     if (data.dayMappings && Object.keys(data.dayMappings).length > 0) return true;
     return false;
+}
+
+// --- Helper: Local YYYY-MM-DD Date Keys & Navigation ---
+function getLocalDateKey(dateInput = new Date()) {
+    const d = (dateInput instanceof Date) ? dateInput : new Date(dateInput);
+    if (isNaN(d)) return '';
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getEffectiveViewDateStr() {
+    return activeViewDateStr || getLocalDateKey();
+}
+
+function shiftDateKey(dateStr, deltaDays) {
+    const [y, m, d] = (dateStr || getLocalDateKey()).split('-').map(Number);
+    const shifted = new Date(y, m - 1, d + deltaDays);
+    return getLocalDateKey(shifted);
+}
+
+function formatDateKeyReadable(dateStr) {
+    if (!dateStr) return '';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (isNaN(dt)) return dateStr;
+    return dt.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+    });
 }
 
 // --- Helper: Format Date into local "YYYY-MM-DDTHH:mm" for datetime-local inputs ---
@@ -127,7 +161,7 @@ function getBlockDurationMins(startTime, endTime) {
     return Math.max(0, endMins - startMins);
 }
 
-// --- Sweep-Line Progress Calculator for Today's Planned Schedule Blocks ---
+// --- Sweep-Line Progress Calculator for Planned Schedule Blocks ---
 function getScheduleBlockProgress(dateStr, startTime, endTime) {
     const [y, m, d] = dateStr.split('-').map(Number);
     const [startH, startM] = startTime.split(':').map(Number);
@@ -227,6 +261,338 @@ function getScheduleBlockProgress(dateStr, startTime, endTime) {
         isCompleted,
         partialLogs,
         uncoveredGap
+    };
+}
+
+// ==========================================================================
+// DISCIPLINE SCORING ENGINE (FLEXIBLE ALIGNMENT + RED-TO-GREEN SPECTRUM)
+// ==========================================================================
+
+// Smooth continuous Red (0%) -> Amber (50%) -> Emerald Green (100%)
+function getDisciplineColor(pct) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    const hue = p <= 50
+        ? (p / 50) * 40
+        : 40 + ((p - 50) / 50) * 105;
+    const h = Math.round(hue);
+    return {
+        hue: h,
+        solid: `hsl(${h}, 84%, 52%)`,
+        text: `hsl(${h}, 94%, 76%)`,
+        border: `hsla(${h}, 84%, 56%, 0.68)`,
+        fillTop: `hsla(${h}, 84%, 50%, 0.44)`,
+        fillBottom: `hsla(${h}, 86%, 38%, 0.68)`,
+        waterline: `hsla(${h}, 94%, 68%, 0.85)`,
+        glow: `hsla(${h}, 85%, 52%, 0.30)`,
+        badgeBg: `hsla(${h}, 76%, 22%, 0.62)`
+    };
+}
+
+function isCategoryCountedInDiscipline(catId) {
+    const cat = (appData.categories || []).find(c => c.id === catId);
+    if (!cat) return false;
+    return cat.countInDiscipline !== false;
+}
+
+function isSubcategoryCountedInDiscipline(catId, subId) {
+    if (!isCategoryCountedInDiscipline(catId)) return false;
+    const cat = (appData.categories || []).find(c => c.id === catId);
+    if (!cat) return false;
+    const targetSubId = subId || 'sub_general';
+    const sub = getCategorySubcategories(cat).find(s => s.id === targetSubId);
+    if (!sub) return true;
+    return sub.countInDiscipline !== false;
+}
+
+function isChecklistItemCountedInDiscipline(item) {
+    if (!item) return false;
+    return item.countInDiscipline !== false;
+}
+
+// Returns all time logs (and completed action tasks) touching dateStr
+function getTasksForDate(dateStr) {
+    if (!dateStr) return [];
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (!y || !m || !d) return [];
+
+    const dayStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    const dayEndMs = new Date(y, m - 1, d + 1, 0, 0, 0, 0).getTime();
+
+    return (appData.tasks || [])
+        .filter(t => {
+            const f = new Date(t.from).getTime();
+            const to = new Date(t.to).getTime();
+            if (isNaN(f) || isNaN(to)) return false;
+            if (to === f) {
+                return f >= dayStartMs && f < dayEndMs;
+            }
+            return to > dayStartMs && f < dayEndMs;
+        })
+        .sort((a, b) => new Date(a.from).getTime() - new Date(b.from).getTime());
+}
+
+// Computes flexible daily discipline (65% Plan Adherence + 35% Checklists, auto-weighted)
+function calculateDayDiscipline(dateStr) {
+    const todayStr = getLocalDateKey();
+    const isToday = dateStr === todayStr;
+    const isFuture = dateStr > todayStr;
+    const isPast = dateStr < todayStr;
+
+    const tplId = appData.dayMappings ? appData.dayMappings[dateStr] : null;
+    const tpl = tplId ? (appData.templates || []).find(t => t.id === tplId) : null;
+
+    if (!tpl) {
+        return {
+            dateStr,
+            hasTemplate: false,
+            template: null,
+            isToday,
+            isFuture,
+            isPast,
+            hasScore: false,
+            score: null,
+            planPct: null,
+            checklistPct: null,
+            plannedHrs: 0,
+            matchedHrs: 0,
+            loggedCountedHrs: 0,
+            totalChecklist: 0,
+            doneChecklist: 0,
+            allChecklistCount: 0,
+            buckets: []
+        };
+    }
+
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dayStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
+    const dayEndMs = new Date(y, m - 1, d + 1, 0, 0, 0, 0).getTime();
+
+    // Clip to active tenure boundaries if this day intersects the tenure
+    let winStartMs = dayStartMs;
+    let winEndMs = dayEndMs;
+    if (appData.tenure && appData.tenure.start && appData.tenure.end) {
+        const tStart = new Date(appData.tenure.start).getTime();
+        const tEnd = new Date(appData.tenure.end).getTime();
+        if (!isNaN(tStart) && !isNaN(tEnd) && tEnd > tStart) {
+            const clippedStart = Math.max(dayStartMs, tStart);
+            const clippedEnd = Math.min(dayEndMs, tEnd);
+            if (clippedEnd > clippedStart) {
+                winStartMs = clippedStart;
+                winEndMs = clippedEnd;
+            }
+        }
+    }
+
+    const plannedMap = {};
+    const loggedMap = {};
+    let totalChecklist = 0;
+    let doneChecklist = 0;
+    let allChecklistCount = 0;
+
+    const addMapVal = (map, catId, subId, hrs) => {
+        const key = `${catId}::${subId || 'sub_general'}`;
+        map[key] = (map[key] || 0) + hrs;
+    };
+
+    // 1. Collect planned hours & checklists from the mapped template
+    (tpl.blocks || []).forEach(b => {
+        const [startH, startM] = (b.start || '').split(':').map(Number);
+        const [endH, endM] = (b.end || '').split(':').map(Number);
+        if (![startH, startM, endH, endM].some(isNaN)) {
+            const startMins = startH * 60 + startM;
+            let endMins = endH * 60 + endM;
+            if (endMins === 0 && startMins > 0) endMins = 1440;
+
+            if (endMins > startMins) {
+                const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
+                const blockEndMs = new Date(y, m - 1, d, 0, endMins, 0, 0).getTime();
+                const ovStart = Math.max(blockStartMs, winStartMs);
+                const ovEnd = Math.min(blockEndMs, winEndMs);
+
+                if (ovEnd > ovStart) {
+                    const durHrs = (ovEnd - ovStart) / 3600000;
+                    if (Array.isArray(b.splits) && b.splits.length > 0) {
+                        b.splits.forEach(s => {
+                            if (s.isRemainder) return;
+                            const pct = parseFloat(s.percentage) || 0;
+                            const shareHrs = durHrs * (pct / 100);
+                            const subId = s.subcategoryId || 'sub_general';
+                            if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
+                                addMapVal(plannedMap, s.categoryId, subId, shareHrs);
+                            }
+                        });
+                    } else {
+                        const subId = b.subcategoryId || 'sub_general';
+                        if (isSubcategoryCountedInDiscipline(b.categoryId, subId)) {
+                            addMapVal(plannedMap, b.categoryId, subId, durHrs);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Checklists are scored independently of category toggle
+        (b.checklist || []).forEach(item => {
+            allChecklistCount++;
+            if (isChecklistItemCountedInDiscipline(item)) {
+                totalChecklist++;
+                if (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr)) {
+                    doneChecklist++;
+                }
+            }
+        });
+    });
+
+    // 2. Collect logged & allocated hours for this date
+    (appData.tasks || []).forEach(t => {
+        const f = new Date(t.from).getTime();
+        const to = new Date(t.to).getTime();
+        if (isNaN(f) || isNaN(to) || to <= f) return;
+
+        const ovStart = Math.max(f, winStartMs);
+        const ovEnd = Math.min(to, winEndMs);
+        if (ovEnd <= ovStart) return;
+
+        const ovHrs = (ovEnd - ovStart) / 3600000;
+        if (Array.isArray(t.splits)) {
+            t.splits.forEach(s => {
+                const pct = parseFloat(s.percentage) || 0;
+                const shareHrs = ovHrs * (pct / 100);
+                const subId = s.subcategoryId || 'sub_general';
+                if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
+                    addMapVal(loggedMap, s.categoryId, subId, shareHrs);
+                }
+            });
+        } else {
+            const subId = t.subcategoryId || 'sub_general';
+            if (isSubcategoryCountedInDiscipline(t.categoryId, subId)) {
+                addMapVal(loggedMap, t.categoryId, subId, ovHrs);
+            }
+        }
+    });
+
+    // 3. Flexible Alignment Calculation (capped per Category+Subcategory bucket)
+    let plannedHrs = 0;
+    let matchedHrs = 0;
+    const buckets = [];
+
+    Object.entries(plannedMap).forEach(([key, pHrs]) => {
+        const [catId, subId] = key.split('::');
+        const lHrs = loggedMap[key] || 0;
+        const mHrs = Math.min(pHrs, lHrs);
+        plannedHrs += pHrs;
+        matchedHrs += mHrs;
+        buckets.push({
+            catId,
+            subId,
+            plannedHrs: pHrs,
+            loggedHrs: lHrs,
+            matchedHrs: mHrs
+        });
+    });
+
+    const loggedCountedHrs = Object.values(loggedMap).reduce((sum, v) => sum + v, 0);
+    const hasPlan = plannedHrs > 0.001;
+    const hasChecklists = totalChecklist > 0;
+
+    const planPct = hasPlan ? Math.min(100, (matchedHrs / plannedHrs) * 100) : null;
+    const checklistPct = hasChecklists ? (doneChecklist / totalChecklist) * 100 : null;
+
+    let rawScore = null;
+    if (hasPlan && hasChecklists) {
+        rawScore = (planPct * 0.65) + (checklistPct * 0.35);
+    } else if (hasPlan) {
+        rawScore = planPct;
+    } else if (hasChecklists) {
+        rawScore = checklistPct;
+    }
+
+    const score = rawScore === null ? null : Math.round(rawScore);
+
+    return {
+        dateStr,
+        hasTemplate: true,
+        template: tpl,
+        isToday,
+        isFuture,
+        isPast,
+        hasScore: score !== null,
+        score,
+        planPct: planPct === null ? null : Math.round(planPct),
+        checklistPct: checklistPct === null ? null : Math.round(checklistPct),
+        plannedHrs,
+        matchedHrs,
+        loggedCountedHrs,
+        totalChecklist,
+        doneChecklist,
+        allChecklistCount,
+        buckets
+    };
+}
+
+// Aggregates monthly discipline across completed past mapped days (falls back to Today if Day 1)
+function calculateMonthDiscipline(year, monthIndex) {
+    const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+    const tenureStart = appData.tenure && appData.tenure.start ? new Date(appData.tenure.start) : null;
+    const tenureEnd = appData.tenure && appData.tenure.end ? new Date(appData.tenure.end) : null;
+    const hasValidTenure = tenureStart && tenureEnd && !isNaN(tenureStart) && !isNaN(tenureEnd) && tenureEnd > tenureStart;
+
+    const pastScored = [];
+    let todayScored = null;
+
+    for (let day = 1; day <= daysInMonth; day++) {
+        if (hasValidTenure) {
+            const dStart = new Date(year, monthIndex, day, 0, 0, 0, 0).getTime();
+            const dEnd = new Date(year, monthIndex, day + 1, 0, 0, 0, 0).getTime();
+            if (dEnd <= tenureStart.getTime() || dStart >= tenureEnd.getTime()) continue;
+        }
+
+        const dateStr = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const result = calculateDayDiscipline(dateStr);
+        if (!result.hasScore) continue;
+
+        if (result.isPast) {
+            pastScored.push(result);
+        } else if (result.isToday) {
+            todayScored = result;
+        }
+    }
+
+    const usingLiveTodayOnly = pastScored.length === 0 && !!todayScored;
+    const activeSet = usingLiveTodayOnly ? [todayScored] : pastScored;
+
+    if (activeSet.length === 0) {
+        return {
+            hasData: false,
+            avgScore: null,
+            avgPlanPct: null,
+            avgChecklistPct: null,
+            consistentDays: 0,
+            evaluatedDaysCount: 0,
+            usingLiveTodayOnly: false
+        };
+    }
+
+    const avgScore = Math.round(activeSet.reduce((s, r) => s + r.score, 0) / activeSet.length);
+    const planDays = activeSet.filter(r => r.planPct !== null);
+    const checkDays = activeSet.filter(r => r.checklistPct !== null);
+
+    const avgPlanPct = planDays.length > 0
+        ? Math.round(planDays.reduce((s, r) => s + r.planPct, 0) / planDays.length)
+        : null;
+    const avgChecklistPct = checkDays.length > 0
+        ? Math.round(checkDays.reduce((s, r) => s + r.checklistPct, 0) / checkDays.length)
+        : null;
+    const consistentDays = activeSet.filter(r => r.score >= 70).length;
+
+    return {
+        hasData: true,
+        avgScore,
+        avgPlanPct,
+        avgChecklistPct,
+        consistentDays,
+        evaluatedDaysCount: activeSet.length,
+        usingLiveTodayOnly
     };
 }
 

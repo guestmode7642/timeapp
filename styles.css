@@ -2788,3 +2788,236 @@ textarea.form-input {
     border-radius: 999px;
     white-space: nowrap;
 }
+/* ==========================================================================
+   V7: 5-TAB BALANCED NAV, CHECKLIST PACKS, QUICK CHECKS & SWIPE TRANSITIONS
+   ========================================================================== */
+
+/* Compact 5-column nav bar so all 5 single-word tabs fit on one mobile row */
+.nav-bar.nav-bar-5 {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.28rem;
+}
+
+.nav-bar.nav-bar-5 .nav-btn {
+    padding: 0.5rem 0.25rem;
+    font-size: 0.78rem;
+    text-align: center;
+    white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+    .nav-bar.nav-bar-5 {
+        display: inline-flex;
+        gap: 0.35rem;
+    }
+
+    .nav-bar.nav-bar-5 .nav-btn {
+        padding: 0.52rem 0.95rem;
+        font-size: 0.84rem;
+    }
+}
+
+/* Tasks 2-pill Sub-Navigation */
+.subtab-bar {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.35rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    border-radius: 0.85rem;
+    padding: 0.32rem;
+    margin-bottom: 1.15rem;
+}
+
+@media (min-width: 640px) {
+    .subtab-bar {
+        display: inline-grid;
+        min-width: 340px;
+    }
+}
+
+.subtab-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 0.84rem;
+    font-weight: 800;
+    padding: 0.55rem 0.95rem;
+    border-radius: 0.62rem;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    white-space: nowrap;
+}
+
+.subtab-btn:hover {
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.subtab-btn.active {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    box-shadow: 0 3px 14px rgba(99, 102, 241, 0.42);
+}
+
+/* Inline Quick Check Box (Today & Day Inspector) */
+.quick-check-box {
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(52, 211, 153, 0.38);
+    border-radius: var(--radius-md);
+    padding: 0.9rem 1rem;
+    margin-bottom: 0.9rem;
+}
+
+/* Calendar 3-Mode Controls & Checklist Mapper */
+.cal-mode-switch {
+    flex-wrap: wrap;
+}
+
+.checklist-assign-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+}
+
+.cal-individual-check-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border-subtle);
+    align-items: center;
+}
+
+@media (min-width: 720px) {
+    .cal-individual-check-row {
+        grid-template-columns: 1.4fr 1.1fr auto auto;
+    }
+}
+
+/* Subtle dots on Calendar tiles that have pinned Packs or Individual Checks */
+.day-pack-dots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.18rem;
+    margin-top: 0.08rem;
+    min-height: 0.3rem;
+}
+
+.day-pack-dot {
+    width: 0.3rem;
+    height: 0.3rem;
+    border-radius: 999px;
+    box-shadow: 0 0 5px currentColor;
+}
+
+/* Checklist Pack Builder: Weekday Toggle Pills & Specific Date Chips */
+.weekday-picker-row {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 0.35rem;
+    margin-top: 0.35rem;
+}
+
+.weekday-pill {
+    border: 1px solid var(--border-default);
+    background: var(--bg-input);
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: 0.76rem;
+    font-weight: 800;
+    padding: 0.48rem 0.2rem;
+    border-radius: 0.55rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-align: center;
+}
+
+.weekday-pill:hover {
+    color: #ffffff;
+    border-color: var(--accent-cyan);
+}
+
+.weekday-pill.active {
+    background: linear-gradient(135deg, #0891b2, #4f46e5);
+    border-color: rgba(34, 211, 238, 0.7);
+    color: #ffffff;
+    box-shadow: 0 2px 10px rgba(34, 211, 238, 0.32);
+}
+
+.date-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    min-height: 0.25rem;
+}
+
+.specific-date-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #cffafe;
+    background: rgba(8, 145, 178, 0.22);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    padding: 0.24rem 0.55rem;
+    border-radius: 999px;
+}
+
+.specific-date-chip button {
+    border: none;
+    background: transparent;
+    color: #fda4af;
+    font-weight: 800;
+    cursor: pointer;
+    padding: 0 0.1rem;
+    line-height: 1;
+}
+
+/* Pack Rule & Layer Badges on Today / Pack Cards */
+.pack-rule-badge {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+    background: rgba(99, 102, 241, 0.18);
+    border: 1px solid rgba(129, 140, 248, 0.4);
+    color: #c7d2fe;
+    white-space: nowrap;
+}
+
+.pack-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-left: 4px solid var(--pack-accent, #10b981);
+    border-radius: var(--radius-md);
+    padding: 0.95rem 1.05rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+/* Smooth Directional Slide Feedback for Middle-Screen Mobile Swipes */
+@keyframes tabSlideFromRight {
+    from { opacity: 0.45; transform: translateX(22px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes tabSlideFromLeft {
+    from { opacity: 0.45; transform: translateX(-22px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+.tab-slide-from-right {
+    animation: tabSlideFromRight 0.2s ease-out;
+}
+
+.tab-slide-from-left {
+    animation: tabSlideFromLeft 0.2s ease-out;
+}

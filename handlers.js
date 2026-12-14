@@ -3,6 +3,7 @@
 // ==========================================================================
 
 // --- Tab Navigation & Unified Mobile Back-Gesture / Escape History ---
+const TAB_ORDER = ['dashboard', 'calendar', 'tasks', 'analytics', 'templates'];
 let activeTabId = 'dashboard';
 
 function pushModalHistory(modalName) {
@@ -39,18 +40,32 @@ function closeTopModal(fromPopState = false) {
     return false;
 }
 
-function switchTab(tabId, pushHistory = true) {
-    const validTabs = ['dashboard', 'tasks', 'analytics', 'templates'];
-    if (!validTabs.includes(tabId)) tabId = 'dashboard';
+function switchTab(tabId, pushHistory = true, slideDirection = null) {
+    if (!TAB_ORDER.includes(tabId)) tabId = 'dashboard';
 
     const isChangingTab = (tabId !== activeTabId);
 
-    validTabs.forEach(t => {
-        document.getElementById(`tab-${t}`).classList.add('hidden');
-        document.getElementById(`btn-${t}`).classList.remove('active');
+    TAB_ORDER.forEach(t => {
+        const sec = document.getElementById(`tab-${t}`);
+        const btn = document.getElementById(`btn-${t}`);
+        if (sec) {
+            sec.classList.add('hidden');
+            sec.classList.remove('tab-slide-from-right', 'tab-slide-from-left');
+        }
+        if (btn) btn.classList.remove('active');
     });
-    document.getElementById(`tab-${tabId}`).classList.remove('hidden');
-    document.getElementById(`btn-${tabId}`).classList.add('active');
+
+    const targetSec = document.getElementById(`tab-${tabId}`);
+    const targetBtn = document.getElementById(`btn-${tabId}`);
+    if (targetSec) {
+        targetSec.classList.remove('hidden');
+        if (slideDirection === 'next') {
+            targetSec.classList.add('tab-slide-from-right');
+        } else if (slideDirection === 'prev') {
+            targetSec.classList.add('tab-slide-from-left');
+        }
+    }
+    if (targetBtn) targetBtn.classList.add('active');
 
     if (pushHistory && isChangingTab) {
         history.pushState({ tab: tabId, modal: null }, '', `#${tabId}`);
@@ -62,8 +77,32 @@ function switchTab(tabId, pushHistory = true) {
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
-    if (tabId === 'analytics') {
+    if (tabId === 'calendar') {
         renderCalendarMatrix();
+    } else if (tabId === 'tasks') {
+        renderTaskQueueList();
+        renderChecklistPacksList();
+    }
+}
+
+function switchTasksSubtab(subtab) {
+    activeTasksSubtab = (subtab === 'packs') ? 'packs' : 'action';
+    const actionBtn = document.getElementById('subbtn-action-tasks');
+    const packsBtn = document.getElementById('subbtn-checklist-packs');
+    const actionPanel = document.getElementById('tasksSubtab-action');
+    const packsPanel = document.getElementById('tasksSubtab-packs');
+
+    if (actionBtn) actionBtn.classList.toggle('active', activeTasksSubtab === 'action');
+    if (packsBtn) packsBtn.classList.toggle('active', activeTasksSubtab === 'packs');
+    if (actionPanel) actionPanel.classList.toggle('hidden', activeTasksSubtab !== 'action');
+    if (packsPanel) packsPanel.classList.toggle('hidden', activeTasksSubtab !== 'packs');
+
+    if (activeTasksSubtab === 'packs') {
+        renderChecklistPacksList();
+        renderPackDraftItems();
+        renderPackSpecificDatesChips();
+    } else {
+        renderTaskQueueList();
     }
 }
 
@@ -80,7 +119,100 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ==========================================================================
-// HYBRID DATE SWITCHER (TAB 1) & DISCIPLINE CALENDAR MODE / INSPECTOR
+// MIDDLE-SCREEN MOBILE SWIPE NAVIGATION (EDGE-SAFE & SCROLL-SAFE)
+// ==========================================================================
+
+(function initMobileTabSwipe() {
+    const EDGE_SAFE_PX = 35;
+    const MIN_SWIPE_PX = 70;
+    const HORIZONTAL_RATIO = 1.8;
+    const MAX_SWIPE_MS = 750;
+
+    let swipeStart = null;
+
+    function isInsideHorizontalScroller(target) {
+        let el = target;
+        while (el && el !== document.body) {
+            const style = window.getComputedStyle(el);
+            const overflowX = style ? style.overflowX : '';
+            if ((overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 6) {
+                return true;
+            }
+            el = el.parentElement;
+        }
+        return false;
+    }
+
+    document.addEventListener('touchstart', (e) => {
+        if (!e.touches || e.touches.length !== 1) {
+            swipeStart = null;
+            return;
+        }
+        // Ignore if any modal is open
+        if (document.querySelector('.modal-backdrop:not(.hidden)')) {
+            swipeStart = null;
+            return;
+        }
+
+        const touch = e.touches[0];
+        // Edge-safe zone: never interfere with OS left/right back gestures
+        if (touch.clientX < EDGE_SAFE_PX || touch.clientX > window.innerWidth - EDGE_SAFE_PX) {
+            swipeStart = null;
+            return;
+        }
+
+        const target = e.target;
+        if (!target || target.closest('input, textarea, select, .drag-handle, .split-slider, .modal-backdrop, .app-header, [data-no-swipe]')) {
+            swipeStart = null;
+            return;
+        }
+        if (isInsideHorizontalScroller(target)) {
+            swipeStart = null;
+            return;
+        }
+
+        swipeStart = {
+            x: touch.clientX,
+            y: touch.clientY,
+            time: Date.now()
+        };
+    }, { passive: true });
+
+    document.addEventListener('touchcancel', () => {
+        swipeStart = null;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+        if (!swipeStart || !e.changedTouches || e.changedTouches.length !== 1) {
+            swipeStart = null;
+            return;
+        }
+
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - swipeStart.x;
+        const dy = touch.clientY - swipeStart.y;
+        const dt = Date.now() - swipeStart.time;
+        swipeStart = null;
+
+        if (dt > MAX_SWIPE_MS) return;
+        if (Math.abs(dx) < MIN_SWIPE_PX) return;
+        if (Math.abs(dx) < Math.abs(dy) * HORIZONTAL_RATIO) return;
+
+        const currentIdx = TAB_ORDER.indexOf(activeTabId);
+        if (currentIdx === -1) return;
+
+        if (dx < 0 && currentIdx < TAB_ORDER.length - 1) {
+            triggerHaptic(10);
+            switchTab(TAB_ORDER[currentIdx + 1], true, 'next');
+        } else if (dx > 0 && currentIdx > 0) {
+            triggerHaptic(10);
+            switchTab(TAB_ORDER[currentIdx - 1], true, 'prev');
+        }
+    }, { passive: true });
+})();
+
+// ==========================================================================
+// HYBRID DATE SWITCHER (TAB 1) & 3-MODE CALENDAR / INSPECTOR
 // ==========================================================================
 
 function setActiveViewDate(dateStr) {
@@ -90,6 +222,7 @@ function setActiveViewDate(dateStr) {
     } else {
         activeViewDateStr = dateStr;
     }
+    closeQuickCheckForm();
     renderTodayBanner();
     renderTodayChecklists();
 }
@@ -104,8 +237,10 @@ function resetActiveViewDateToToday() {
 }
 
 function setCalendarViewMode(mode) {
-    calendarViewMode = (mode === 'map') ? 'map' : 'discipline';
-    if (calendarViewMode === 'discipline') {
+    if (mode === 'map' || mode === 'checklists') {
+        calendarViewMode = mode;
+    } else {
+        calendarViewMode = 'discipline';
         selectedDatesSet.clear();
     }
     renderCalendarMatrix();
@@ -174,7 +309,6 @@ function prefillBlankLogForDate(dateStr) {
     isLogPrefilledFromSchedule = false;
     setLogFormEditMode(false);
 
-    // Suggest start time right after the latest timed log on that date (or 09:00 default)
     const dayLogs = getTasksForDate(dateStr).filter(t => {
         const f = new Date(t.from).getTime();
         const to = new Date(t.to).getTime();
@@ -212,6 +346,784 @@ function prefillBlankLogForDate(dateStr) {
 function editLogFromDayInspector(taskId) {
     closeDayInspectorModal();
     editLoggedTask(taskId);
+}
+
+// ==========================================================================
+// ON-THE-GO QUICK CHECKS (TODAY TAB & DAY INSPECTOR MODAL)
+// ==========================================================================
+
+let editingAdHocState = null; // { dateStr, itemId }
+
+function toggleQuickCheckForm() {
+    const box = document.getElementById('quickCheckEntryBox');
+    if (!box) return;
+    if (!box.classList.contains('hidden') && !editingAdHocState) {
+        closeQuickCheckForm();
+        return;
+    }
+    editingAdHocState = null;
+    document.getElementById('quickCheckTitle').value = '';
+    document.getElementById('quickCheckDesc').value = '';
+    document.getElementById('quickCheckDisciplineToggle').checked = true;
+    const saveBtn = box.querySelector('.btn-success');
+    if (saveBtn) saveBtn.innerText = 'Add Quick Check ✓';
+    box.classList.remove('hidden');
+    document.getElementById('quickCheckTitle').focus();
+}
+
+function closeQuickCheckForm() {
+    const box = document.getElementById('quickCheckEntryBox');
+    if (box) box.classList.add('hidden');
+    editingAdHocState = null;
+    const tEl = document.getElementById('quickCheckTitle');
+    const dEl = document.getElementById('quickCheckDesc');
+    const cEl = document.getElementById('quickCheckDisciplineToggle');
+    if (tEl) tEl.value = '';
+    if (dEl) dEl.value = '';
+    if (cEl) cEl.checked = true;
+}
+
+function saveQuickCheckItem() {
+    const titleEl = document.getElementById('quickCheckTitle');
+    const descEl = document.getElementById('quickCheckDesc');
+    const discEl = document.getElementById('quickCheckDisciplineToggle');
+    if (!titleEl) return;
+
+    const title = titleEl.value.trim();
+    const description = descEl ? descEl.value.trim() : '';
+    const countInDiscipline = discEl ? discEl.checked : true;
+
+    if (!title) {
+        alert('Please enter a quick check title.');
+        return;
+    }
+
+    ensureChecklistCollections(appData);
+
+    if (editingAdHocState) {
+        const list = appData.adHocChecklists[editingAdHocState.dateStr] || [];
+        const target = list.find(it => it.id === editingAdHocState.itemId);
+        if (target) {
+            target.title = title;
+            target.description = description;
+            target.countInDiscipline = countInDiscipline;
+        }
+        closeQuickCheckForm();
+        saveData();
+        showQuickToast('✅ Quick check updated');
+    } else {
+        const dateStr = getEffectiveViewDateStr();
+        if (!Array.isArray(appData.adHocChecklists[dateStr])) {
+            appData.adHocChecklists[dateStr] = [];
+        }
+        appData.adHocChecklists[dateStr].push({
+            id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+            title,
+            description,
+            done: false,
+            countInDiscipline
+        });
+        closeQuickCheckForm();
+        saveData();
+        showQuickToast(`⚡ Added to ${dateStr}`);
+    }
+}
+
+function editAdHocChecklistItem(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const item = list.find(it => it.id === itemId);
+    if (!item) return;
+
+    editingAdHocState = { dateStr, itemId };
+    const box = document.getElementById('quickCheckEntryBox');
+    if (!box) return;
+    document.getElementById('quickCheckTitle').value = item.title || '';
+    document.getElementById('quickCheckDesc').value = item.description || '';
+    document.getElementById('quickCheckDisciplineToggle').checked = (item.countInDiscipline !== false);
+    const saveBtn = box.querySelector('.btn-success');
+    if (saveBtn) saveBtn.innerText = 'Update Quick Check ✓';
+    box.classList.remove('hidden');
+    document.getElementById('quickCheckTitle').focus();
+}
+
+function toggleAdHocChecklistItem(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const item = list.find(it => it.id === itemId);
+    if (!item) return;
+    item.done = !item.done;
+    saveData();
+}
+
+function toggleAdHocItemDiscipline(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const item = list.find(it => it.id === itemId);
+    if (!item) return;
+    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    saveData();
+}
+
+function deleteAdHocChecklistItem(dateStr, itemId) {
+    if (!confirm('Delete this quick check item?')) return;
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    appData.adHocChecklists[dateStr] = list.filter(it => it.id !== itemId);
+    if (appData.adHocChecklists[dateStr].length === 0) {
+        delete appData.adHocChecklists[dateStr];
+    }
+    if (editingAdHocState && editingAdHocState.dateStr === dateStr && editingAdHocState.itemId === itemId) {
+        closeQuickCheckForm();
+    }
+    saveData();
+}
+
+function toggleInspectorQuickCheckForm(forceShow = null) {
+    const box = document.getElementById('inspectorQuickCheckBox');
+    if (!box) return;
+    const shouldShow = (forceShow === null) ? box.classList.contains('hidden') : Boolean(forceShow);
+    box.classList.toggle('hidden', !shouldShow);
+    if (shouldShow) {
+        const titleEl = document.getElementById('inspectorQuickCheckTitle');
+        if (titleEl) titleEl.focus();
+    }
+}
+
+function saveInspectorQuickCheckItem(dateStr) {
+    const titleEl = document.getElementById('inspectorQuickCheckTitle');
+    const descEl = document.getElementById('inspectorQuickCheckDesc');
+    const discEl = document.getElementById('inspectorQuickCheckDiscipline');
+    if (!titleEl) return;
+
+    const title = titleEl.value.trim();
+    const description = descEl ? descEl.value.trim() : '';
+    const countInDiscipline = discEl ? discEl.checked : true;
+
+    if (!title) {
+        alert('Please enter a quick check title.');
+        return;
+    }
+
+    ensureChecklistCollections(appData);
+    if (!Array.isArray(appData.adHocChecklists[dateStr])) {
+        appData.adHocChecklists[dateStr] = [];
+    }
+    appData.adHocChecklists[dateStr].push({
+        id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+        title,
+        description,
+        done: false,
+        countInDiscipline
+    });
+    saveData();
+    showQuickToast(`⚡ Quick check added to ${dateStr}`);
+}
+
+// ==========================================================================
+// INDEPENDENT CHECKLIST PACKS BUILDER & EXECUTION HANDLERS
+// ==========================================================================
+
+let editingPackId = null;
+let currentPackWeekdays = [3]; // Default Wed; user can toggle any Mon–Sun pills
+let currentPackDraftSpecificDates = [];
+let currentPackDraftItems = [];
+let editingDraftPackItemId = null;
+
+function syncPackColorText(val) {
+    const hexEl = document.getElementById('packColorHex');
+    if (hexEl) hexEl.value = val;
+}
+
+function syncPackColorPicker(val) {
+    if (/^#([0-9A-F]{3}){1,2}$/i.test(val)) {
+        const pickEl = document.getElementById('packColor');
+        if (pickEl) pickEl.value = val;
+    }
+}
+
+function renderPackWeekdayPills() {
+    document.querySelectorAll('#packWeekdayPicker .weekday-pill').forEach(btn => {
+        const dayNum = Number(btn.dataset.day);
+        btn.classList.toggle('active', currentPackWeekdays.includes(dayNum));
+    });
+}
+
+function togglePackWeekday(dayNum) {
+    const d = Number(dayNum);
+    if (currentPackWeekdays.includes(d)) {
+        currentPackWeekdays = currentPackWeekdays.filter(x => x !== d);
+    } else {
+        currentPackWeekdays.push(d);
+    }
+    renderPackWeekdayPills();
+}
+
+function handlePackScheduleTypeChange() {
+    const typeEl = document.getElementById('packScheduleType');
+    if (!typeEl) return;
+    const type = typeEl.value;
+
+    const weeklyBox = document.getElementById('packWeeklyOptions');
+    const everyNBox = document.getElementById('packEveryNDaysOptions');
+    const monthlyBox = document.getElementById('packMonthlyOptions');
+    const boundsRow = document.getElementById('packDateBoundsRow');
+
+    if (weeklyBox) weeklyBox.classList.toggle('hidden', type !== 'weekly');
+    if (everyNBox) everyNBox.classList.toggle('hidden', type !== 'every_n_days');
+    if (monthlyBox) monthlyBox.classList.toggle('hidden', type !== 'monthly');
+    if (boundsRow) boundsRow.classList.toggle('hidden', type === 'manual');
+}
+
+function addSpecificDateToDraftPack() {
+    const inp = document.getElementById('packAddSpecificDateInput');
+    if (!inp || !inp.value) return;
+    const dateStr = inp.value;
+    if (!currentPackDraftSpecificDates.includes(dateStr)) {
+        currentPackDraftSpecificDates.push(dateStr);
+    }
+    inp.value = '';
+    renderPackSpecificDatesChips();
+}
+
+function removeSpecificDateFromDraftPack(dateStr) {
+    currentPackDraftSpecificDates = currentPackDraftSpecificDates.filter(d => d !== dateStr);
+    renderPackSpecificDatesChips();
+}
+
+function openPackItemEntryBox(editItemId = null) {
+    const box = document.getElementById('packItemEntryBox');
+    const titleInp = document.getElementById('packItemTitle');
+    const descInp = document.getElementById('packItemDesc');
+    const discToggle = document.getElementById('packItemDisciplineToggle');
+    const saveBtn = document.getElementById('savePackItemBtn');
+    if (!box || !titleInp) return;
+
+    box.classList.remove('hidden');
+    if (editItemId) {
+        const item = currentPackDraftItems.find(it => it.id === editItemId);
+        if (item) {
+            editingDraftPackItemId = editItemId;
+            titleInp.value = item.title || '';
+            descInp.value = item.description || '';
+            if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
+            if (saveBtn) saveBtn.innerText = 'Update Entry ✓';
+        }
+    } else {
+        editingDraftPackItemId = null;
+        titleInp.value = '';
+        descInp.value = '';
+        if (discToggle) discToggle.checked = true;
+        if (saveBtn) saveBtn.innerText = 'Add Entry ✓';
+    }
+    titleInp.focus();
+}
+
+function closePackItemEntryBox() {
+    const box = document.getElementById('packItemEntryBox');
+    if (box) box.classList.add('hidden');
+    editingDraftPackItemId = null;
+    const tEl = document.getElementById('packItemTitle');
+    const dEl = document.getElementById('packItemDesc');
+    const cEl = document.getElementById('packItemDisciplineToggle');
+    if (tEl) tEl.value = '';
+    if (dEl) dEl.value = '';
+    if (cEl) cEl.checked = true;
+}
+
+function saveDraftPackItem() {
+    const titleInp = document.getElementById('packItemTitle');
+    const descInp = document.getElementById('packItemDesc');
+    const discToggle = document.getElementById('packItemDisciplineToggle');
+    if (!titleInp) return;
+
+    const title = titleInp.value.trim();
+    const description = descInp ? descInp.value.trim() : '';
+    const countInDiscipline = discToggle ? discToggle.checked : true;
+
+    if (!title) {
+        alert('Please enter a checklist item title.');
+        return;
+    }
+
+    if (editingDraftPackItemId) {
+        const existing = currentPackDraftItems.find(it => it.id === editingDraftPackItemId);
+        if (existing) {
+            existing.title = title;
+            existing.description = description;
+            existing.countInDiscipline = countInDiscipline;
+        }
+    } else {
+        currentPackDraftItems.push({
+            id: 'pi_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+            title,
+            description,
+            countInDiscipline,
+            completedDates: []
+        });
+    }
+
+    closePackItemEntryBox();
+    renderPackDraftItems();
+}
+
+function toggleDraftPackItemDiscipline(itemId) {
+    const item = currentPackDraftItems.find(it => it.id === itemId);
+    if (!item) return;
+    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    renderPackDraftItems();
+}
+
+function deleteDraftPackItem(itemId) {
+    if (!confirm('Remove this checklist item from the pack?')) return;
+    currentPackDraftItems = currentPackDraftItems.filter(it => it.id !== itemId);
+    if (editingDraftPackItemId === itemId) closePackItemEntryBox();
+    renderPackDraftItems();
+}
+
+function resetChecklistPackForm() {
+    editingPackId = null;
+    currentPackWeekdays = [new Date().getDay()];
+    currentPackDraftSpecificDates = [];
+    currentPackDraftItems = [];
+    closePackItemEntryBox();
+
+    const form = document.getElementById('checklistPackForm');
+    if (form) form.reset();
+
+    syncPackColorText('#10b981');
+    const colorEl = document.getElementById('packColor');
+    if (colorEl) colorEl.value = '#10b981';
+
+    const typeEl = document.getElementById('packScheduleType');
+    if (typeEl) typeEl.value = 'weekly';
+    const ivWeeksEl = document.getElementById('packIntervalWeeks');
+    if (ivWeeksEl) ivWeeksEl.value = '1';
+    const ivDaysEl = document.getElementById('packIntervalDays');
+    if (ivDaysEl) ivDaysEl.value = '2';
+
+    const startEl = document.getElementById('packStartDate');
+    if (startEl) startEl.value = getLocalDateKey();
+    const endEl = document.getElementById('packEndDate');
+    if (endEl) endEl.value = '';
+
+    const formTitle = document.getElementById('packFormTitle');
+    if (formTitle) formTitle.innerText = '📋 Create Checklist Pack';
+    const submitBtn = document.getElementById('packSubmitBtn');
+    if (submitBtn) submitBtn.innerText = 'Save Checklist Pack';
+    const cancelBtn = document.getElementById('cancelPackEditBtn');
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+
+    handlePackScheduleTypeChange();
+    renderPackWeekdayPills();
+    renderPackSpecificDatesChips();
+    renderPackDraftItems();
+}
+
+function cancelChecklistPackEdit() {
+    resetChecklistPackForm();
+}
+
+function handleChecklistPackSubmit(e) {
+    e.preventDefault();
+    const name = document.getElementById('packName').value.trim();
+    const color = document.getElementById('packColorHex').value.trim();
+    const type = document.getElementById('packScheduleType').value;
+    const categoryId = document.getElementById('packCategorySelect') ? document.getElementById('packCategorySelect').value : '';
+    const startDate = document.getElementById('packStartDate') ? document.getElementById('packStartDate').value : getLocalDateKey();
+    const endDate = document.getElementById('packEndDate') ? document.getElementById('packEndDate').value : '';
+
+    if (!name) return;
+    if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
+        alert('Invalid hex color format. Please use a valid hex code like #10b981.');
+        return;
+    }
+
+    // Flush any unsaved inline pack item before submitting
+    const pendingItemTitle = document.getElementById('packItemTitle') ? document.getElementById('packItemTitle').value.trim() : '';
+    if (pendingItemTitle) {
+        saveDraftPackItem();
+    }
+
+    if (currentPackDraftItems.length === 0) {
+        alert('Please add at least one checklist item to this pack.');
+        return;
+    }
+
+    if (type === 'weekly' && currentPackWeekdays.length === 0 && currentPackDraftSpecificDates.length === 0) {
+        alert('Please select at least one weekday (Mon–Sun) or pin specific dates.');
+        return;
+    }
+
+    let monthDays = [];
+    if (type === 'monthly') {
+        const raw = (document.getElementById('packMonthDays')?.value || '').trim();
+        monthDays = raw.split(',')
+            .map(s => parseInt(s.trim(), 10))
+            .filter(n => !isNaN(n) && n >= 1 && n <= 31);
+        monthDays = Array.from(new Set(monthDays)).sort((a, b) => a - b);
+        if (monthDays.length === 0 && currentPackDraftSpecificDates.length === 0) {
+            alert('Please enter at least one valid day of the month (1–31), e.g. 1, 15.');
+            return;
+        }
+    }
+
+    if (endDate && startDate && endDate < startDate) {
+        alert('End Date cannot be earlier than Start Date.');
+        return;
+    }
+
+    ensureChecklistCollections(appData);
+
+    const existingPack = editingPackId ? appData.checklistPacks.find(p => p.id === editingPackId) : null;
+    const existingExcluded = (existingPack && existingPack.schedule && Array.isArray(existingPack.schedule.excludedDates))
+        ? [...existingPack.schedule.excludedDates]
+        : [];
+
+    const schedule = {
+        type,
+        weekdays: [...currentPackWeekdays],
+        intervalWeeks: Math.max(1, parseInt(document.getElementById('packIntervalWeeks')?.value, 10) || 1),
+        intervalDays: Math.max(1, parseInt(document.getElementById('packIntervalDays')?.value, 10) || 2),
+        monthDays,
+        startDate: type === 'manual' ? '' : (startDate || getLocalDateKey()),
+        endDate: type === 'manual' ? '' : (endDate || ''),
+        specificDates: Array.from(new Set(currentPackDraftSpecificDates)).sort(),
+        excludedDates: existingExcluded
+    };
+
+    const itemsToSave = currentPackDraftItems.map(it => ({
+        ...it,
+        countInDiscipline: it.countInDiscipline !== false,
+        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : []
+    }));
+
+    if (existingPack) {
+        existingPack.name = name;
+        existingPack.color = color;
+        existingPack.categoryId = categoryId;
+        existingPack.schedule = schedule;
+        existingPack.items = itemsToSave;
+        showQuickToast(`✅ Updated pack "${name}"`);
+    } else {
+        appData.checklistPacks.push({
+            id: 'pack_' + Date.now(),
+            name,
+            color,
+            categoryId,
+            schedule,
+            items: itemsToSave
+        });
+        showQuickToast(`📋 Created pack "${name}"`);
+    }
+
+    resetChecklistPackForm();
+    saveData();
+}
+
+function editChecklistPack(packId, focusItemId = null) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack) return;
+
+    editingPackId = packId;
+    const sch = pack.schedule || { type: 'manual' };
+
+    document.getElementById('packName').value = pack.name || '';
+    document.getElementById('packColor').value = pack.color || '#10b981';
+    document.getElementById('packColorHex').value = pack.color || '#10b981';
+    document.getElementById('packScheduleType').value = sch.type || 'manual';
+
+    const catEl = document.getElementById('packCategorySelect');
+    if (catEl) catEl.value = pack.categoryId || '';
+
+    currentPackWeekdays = Array.isArray(sch.weekdays) ? sch.weekdays.map(Number) : [];
+    const ivWeeksEl = document.getElementById('packIntervalWeeks');
+    if (ivWeeksEl) ivWeeksEl.value = String(sch.intervalWeeks || 1);
+    const ivDaysEl = document.getElementById('packIntervalDays');
+    if (ivDaysEl) ivDaysEl.value = String(sch.intervalDays || 2);
+    const monthDaysEl = document.getElementById('packMonthDays');
+    if (monthDaysEl) monthDaysEl.value = Array.isArray(sch.monthDays) ? sch.monthDays.join(', ') : '';
+
+    const startEl = document.getElementById('packStartDate');
+    if (startEl) startEl.value = sch.startDate || getLocalDateKey();
+    const endEl = document.getElementById('packEndDate');
+    if (endEl) endEl.value = sch.endDate || '';
+
+    currentPackDraftSpecificDates = Array.isArray(sch.specificDates) ? [...sch.specificDates] : [];
+    currentPackDraftItems = (pack.items || []).map(it => ({
+        ...it,
+        countInDiscipline: it.countInDiscipline !== false,
+        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : []
+    }));
+
+    const formTitle = document.getElementById('packFormTitle');
+    if (formTitle) formTitle.innerText = `✏️ Editing Pack: ${pack.name}`;
+    const submitBtn = document.getElementById('packSubmitBtn');
+    if (submitBtn) submitBtn.innerText = 'Update Checklist Pack ✓';
+    const cancelBtn = document.getElementById('cancelPackEditBtn');
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+
+    handlePackScheduleTypeChange();
+    renderPackWeekdayPills();
+    renderPackSpecificDatesChips();
+    closePackItemEntryBox();
+    renderPackDraftItems();
+
+    const panel = document.getElementById('checklistPackFormPanel');
+    if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    if (focusItemId) {
+        openPackItemEntryBox(focusItemId);
+    } else {
+        document.getElementById('packName').focus();
+    }
+}
+
+function duplicateChecklistPack(packId) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack) return;
+
+    const sch = pack.schedule || {};
+    const cloned = {
+        id: 'pack_' + Date.now(),
+        name: `${pack.name} (Copy)`,
+        color: pack.color || '#10b981',
+        categoryId: pack.categoryId || '',
+        schedule: {
+            ...sch,
+            weekdays: Array.isArray(sch.weekdays) ? [...sch.weekdays] : [],
+            monthDays: Array.isArray(sch.monthDays) ? [...sch.monthDays] : [],
+            specificDates: [],
+            excludedDates: [],
+            startDate: sch.type === 'manual' ? '' : getLocalDateKey()
+        },
+        items: (pack.items || []).map((it, idx) => ({
+            ...it,
+            id: `pi_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
+            countInDiscipline: it.countInDiscipline !== false,
+            completedDates: []
+        }))
+    };
+
+    appData.checklistPacks.push(cloned);
+    saveData();
+    showQuickToast(`📋 Duplicated "${pack.name}"`);
+}
+
+function deleteChecklistPack(packId) {
+    if (!confirm('Are you sure you want to delete this Checklist Pack?')) return;
+    ensureChecklistCollections(appData);
+    appData.checklistPacks = appData.checklistPacks.filter(p => p.id !== packId);
+    if (editingPackId === packId) resetChecklistPackForm();
+    if (activeChecklistModalState && activeChecklistModalState.mode === 'pack' && activeChecklistModalState.packId === packId) {
+        closeBlockChecklistModal();
+    }
+    saveData();
+}
+
+function togglePackChecklistItem(packId, itemId, dateStr) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !Array.isArray(pack.items)) return;
+    const item = pack.items.find(it => it.id === itemId);
+    if (!item) return;
+
+    if (!Array.isArray(item.completedDates)) item.completedDates = [];
+    if (item.completedDates.includes(dateStr)) {
+        item.completedDates = item.completedDates.filter(d => d !== dateStr);
+    } else {
+        item.completedDates.push(dateStr);
+    }
+    saveData();
+}
+
+function skipPackOnDate(packId, dateStr) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack) return;
+    if (!pack.schedule) pack.schedule = { type: 'manual', specificDates: [], excludedDates: [] };
+    if (!Array.isArray(pack.schedule.excludedDates)) pack.schedule.excludedDates = [];
+    if (!pack.schedule.excludedDates.includes(dateStr)) {
+        pack.schedule.excludedDates.push(dateStr);
+    }
+    saveData();
+    showQuickToast(`Skipped "${pack.name}" for ${dateStr}`);
+}
+
+function unskipPackOnDate(packId, dateStr) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !pack.schedule || !Array.isArray(pack.schedule.excludedDates)) return;
+    pack.schedule.excludedDates = pack.schedule.excludedDates.filter(d => d !== dateStr);
+    saveData();
+    showQuickToast(`Restored "${pack.name}" for ${dateStr}`);
+}
+
+function jumpToEditPackItem(packId, itemId) {
+    switchTab('tasks');
+    switchTasksSubtab('packs');
+    editChecklistPack(packId, itemId);
+}
+
+function deletePackItemFromToday(packId, itemId) {
+    if (!confirm('Remove this checklist item from the pack?')) return;
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !Array.isArray(pack.items)) return;
+    pack.items = pack.items.filter(it => it.id !== itemId);
+    saveData();
+}
+
+function openPackChecklistModal(packId, initialFilter = 'all') {
+    activeChecklistModalState = { mode: 'pack', packId, filter: initialFilter };
+    const modal = document.getElementById('blockChecklistModal');
+    if (modal) modal.classList.remove('hidden');
+    renderBlockChecklistModalContent();
+    pushModalHistory('blockChecklist');
+}
+
+function editPackItemFromModal(packId, itemId) {
+    closeBlockChecklistModal();
+    jumpToEditPackItem(packId, itemId);
+}
+
+// ==========================================================================
+// CALENDAR CHECKLIST MAPPER ACTIONS (PACKS & INDIVIDUAL CHECKS ON DATES)
+// ==========================================================================
+
+function pinPackToSelectedDates(packId, action = 'pin') {
+    if (selectedDatesSet.size === 0) {
+        alert('Please select at least one date on the calendar first.');
+        return;
+    }
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack) return;
+    if (!pack.schedule) pack.schedule = { type: 'manual', specificDates: [], excludedDates: [] };
+    if (!Array.isArray(pack.schedule.specificDates)) pack.schedule.specificDates = [];
+    if (!Array.isArray(pack.schedule.excludedDates)) pack.schedule.excludedDates = [];
+
+    const count = selectedDatesSet.size;
+    selectedDatesSet.forEach(dateKey => {
+        if (action === 'pin') {
+            if (!pack.schedule.specificDates.includes(dateKey)) {
+                pack.schedule.specificDates.push(dateKey);
+            }
+            // If previously skipped on that date, unskip it
+            pack.schedule.excludedDates = pack.schedule.excludedDates.filter(d => d !== dateKey);
+        } else {
+            pack.schedule.specificDates = pack.schedule.specificDates.filter(d => d !== dateKey);
+        }
+    });
+    pack.schedule.specificDates.sort();
+
+    selectedDatesSet.clear();
+    saveData();
+    renderCalendarMatrix();
+    showQuickToast(`📌 Pinned "${pack.name}" to ${count} day(s)`);
+}
+
+function clearChecksOnSelectedDates(scope = 'packs') {
+    if (selectedDatesSet.size === 0) {
+        alert('Please select at least one date on the calendar first.');
+        return;
+    }
+    ensureChecklistCollections(appData);
+    const count = selectedDatesSet.size;
+
+    if (scope === 'packs') {
+        appData.checklistPacks.forEach(pack => {
+            if (pack.schedule && Array.isArray(pack.schedule.specificDates)) {
+                pack.schedule.specificDates = pack.schedule.specificDates.filter(d => !selectedDatesSet.has(d));
+            }
+        });
+    }
+
+    selectedDatesSet.clear();
+    saveData();
+    renderCalendarMatrix();
+    showQuickToast(`Cleared pinned packs on ${count} day(s)`);
+}
+
+function assignIndividualCheckToSelectedDates() {
+    if (selectedDatesSet.size === 0) {
+        alert('Please select at least one date on the calendar first.');
+        return;
+    }
+    const titleEl = document.getElementById('calIndCheckTitle');
+    const descEl = document.getElementById('calIndCheckDesc');
+    const discEl = document.getElementById('calIndCheckDiscipline');
+    if (!titleEl) return;
+
+    const title = titleEl.value.trim();
+    const description = descEl ? descEl.value.trim() : '';
+    const countInDiscipline = discEl ? discEl.checked : true;
+
+    if (!title) {
+        alert('Please enter a checklist title first.');
+        titleEl.focus();
+        return;
+    }
+
+    ensureChecklistCollections(appData);
+    const count = selectedDatesSet.size;
+    const nowTs = Date.now();
+    let idx = 0;
+
+    selectedDatesSet.forEach(dateKey => {
+        if (!Array.isArray(appData.adHocChecklists[dateKey])) {
+            appData.adHocChecklists[dateKey] = [];
+        }
+        appData.adHocChecklists[dateKey].push({
+            id: `adhoc_${nowTs}_${idx++}_${Math.random().toString(36).substring(2, 5)}`,
+            title,
+            description,
+            done: false,
+            countInDiscipline
+        });
+    });
+
+    titleEl.value = '';
+    if (descEl) descEl.value = '';
+    selectedDatesSet.clear();
+    saveData();
+    renderCalendarMatrix();
+    showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
+}
+
+// --- Action Task -> Today's Quick Check Bridge ---
+function sendQueueTaskToTodayCheck(taskId) {
+    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+    if (!task) return;
+
+    ensureChecklistCollections(appData);
+    const targetDate = getEffectiveViewDateStr();
+    if (!Array.isArray(appData.adHocChecklists[targetDate])) {
+        appData.adHocChecklists[targetDate] = [];
+    }
+
+    const title = task.title || task.text || 'Task';
+    const alreadyExists = appData.adHocChecklists[targetDate].some(
+        it => it.sourceTaskId === task.id || (it.title || '').trim().toLowerCase() === title.trim().toLowerCase()
+    );
+    if (alreadyExists) {
+        showQuickToast(`Already in Quick Checks for ${targetDate}`);
+        return;
+    }
+
+    appData.adHocChecklists[targetDate].push({
+        id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+        title,
+        description: task.description || '',
+        done: false,
+        countInDiscipline: true,
+        sourceTaskId: task.id
+    });
+
+    saveData();
+    showQuickToast(`⚡ Sent "${title}" to Quick Checks (${targetDate})`);
 }
 
 // --- Logger Context Banner & Partial/Edit State ---
@@ -287,7 +1199,6 @@ function editLoggedTask(taskId, scheduleContext = null) {
         splitToggle.checked = true;
         splitSection.classList.remove('hidden');
         const rowsPreset = activeSplits.map(s => ({ ...s }));
-        // Add a fresh 0% split row ready for assigning remaining hours
         if (hasUnallocated) {
             rowsPreset.push({ categoryId: fallbackCatId, subcategoryId: 'sub_general', percentage: 0 });
         }
@@ -318,7 +1229,6 @@ function editLoggedTask(taskId, scheduleContext = null) {
 function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, blockId = null) {
     const progress = getScheduleBlockProgress(dateStr, startTime, endTime);
 
-    // Case 1: An existing partial split log covers this block -> open it to assign remaining hours
     if (progress.partialLogs && progress.partialLogs.length > 0) {
         editLoggedTask(progress.partialLogs[0].id, {
             fromSchedule: true,
@@ -330,14 +1240,12 @@ function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, bloc
         return;
     }
 
-    // Fresh log mode
     editingTaskId = null;
     setLogFormEditMode(false);
 
     let fromVal;
     let toVal;
 
-    // Case 2: Part of the window was already logged -> prefill the remaining uncovered gap
     if (progress.coveredHrs > 0.001 && !progress.isCompleted && progress.uncoveredGap) {
         fromVal = toLocalDatetimeString(new Date(progress.uncoveredGap.startMs));
         toVal = toLocalDatetimeString(new Date(progress.uncoveredGap.endMs));
@@ -422,7 +1330,6 @@ function cancelLogForm() {
     if (titleInput) titleInput.value = '';
     if (noteInput) noteInput.value = '';
 
-    // Restore default From Time from latest actual timed log (ignoring 0-duration task markers)
     if (fromInput) {
         const latestTimed = getLatestTimedLog();
         if (latestTimed) {
@@ -778,6 +1685,9 @@ function deleteCategory(id) {
                 }
             });
         });
+        (appData.checklistPacks || []).forEach(pack => {
+            if (pack.categoryId === id) pack.categoryId = '';
+        });
         if (editingCategoryId === id) cancelCategoryEdit();
         if (activeBreakdownModalCatId === id) closeCategoryBreakdownModal();
         saveData();
@@ -993,7 +1903,6 @@ function handleTaskSubmit(e) {
             alert('Please allocate at least some time to one category split (or uncheck the Split option).');
             return;
         }
-        // Unallocated remainder is intentionally kept FREE (not routed to cat-unassigned)
     } else {
         splits.push({ categoryId: mainCategoryId, subcategoryId: mainSubcategoryId, percentage: 100 });
         totalPct = 100;
@@ -1419,7 +2328,6 @@ function handleBlockSubmit(e) {
             alert('Please allocate at least some time to one split (or uncheck the Split option).');
             return;
         }
-        // Unallocated block remainder is intentionally left free (not routed to cat-unassigned)
     } else {
         splits.push({ categoryId, subcategoryId, percentage: 100 });
     }
@@ -1595,7 +2503,7 @@ function deleteChecklistItemFromToday(tplId, blockId, chkId) {
     saveData();
 }
 
-// --- Calendar Selection & Mapping Handlers ---
+// --- Calendar Selection & Template Mapping Handlers ---
 function assignSelectedDays(tplId) {
     if (selectedDatesSet.size === 0) {
         alert('Please click and select at least one day in the calendar grid first.');
@@ -1705,13 +2613,13 @@ function editBlockFromTemplateModal(tplId, blockId) {
 }
 
 // ==========================================================================
-// FULL BLOCK CHECKLIST MODAL HANDLERS
+// FULL BLOCK / PACK CHECKLIST MODAL HANDLERS
 // ==========================================================================
 
-let activeChecklistModalState = null; // { tplId, blockId, filter: 'all' | 'pending' | 'done' }
+let activeChecklistModalState = null; // { mode: 'block' | 'pack', tplId?, blockId?, packId?, filter }
 
 function openBlockChecklistModal(tplId, blockId, initialFilter = 'all') {
-    activeChecklistModalState = { tplId, blockId, filter: initialFilter };
+    activeChecklistModalState = { mode: 'block', tplId, blockId, filter: initialFilter };
     const modal = document.getElementById('blockChecklistModal');
     if (modal) modal.classList.remove('hidden');
     renderBlockChecklistModalContent();
@@ -1799,11 +2707,13 @@ async function handleAuthSubmit(e) {
         localStorage.setItem('timeLedgerSession', JSON.stringify(authSession));
 
         if (result.data) {
+            ensureChecklistCollections(result.data);
             appData = result.data;
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
         } else {
             const existingUserLocal = JSON.parse(localStorage.getItem(getActiveStorageKey()));
             appData = existingUserLocal || getDefaultAppData();
+            ensureChecklistCollections(appData);
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
             await pushToCloud(true);
         }
@@ -1896,6 +2806,13 @@ function applyNewSortableOrder(containerId, orderedIds) {
         appData.templates = reorderArrayBySubsetIds(appData.templates, orderedIds);
         saveData();
         renderCalendarMatrix();
+    } else if (containerId === 'checklistPacksListContainer') {
+        ensureChecklistCollections(appData);
+        appData.checklistPacks = reorderArrayBySubsetIds(appData.checklistPacks, orderedIds);
+        saveData();
+    } else if (containerId === 'packDraftItemsContainer') {
+        currentPackDraftItems = reorderArrayBySubsetIds(currentPackDraftItems, orderedIds);
+        renderPackDraftItems();
     } else if (containerId === 'catDraftSubcategoriesList') {
         currentCategoryDraftSubcategories = reorderArrayBySubsetIds(currentCategoryDraftSubcategories, orderedIds);
         renderCategoryDraftSubcategories();
@@ -1909,11 +2826,20 @@ function applyNewSortableOrder(containerId, orderedIds) {
             saveData();
         }
     } else if (containerId === 'modalChecklistItemsList' && activeChecklistModalState) {
-        const tpl = appData.templates.find(t => t.id === activeChecklistModalState.tplId);
-        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === activeChecklistModalState.blockId) : null;
-        if (block && Array.isArray(block.checklist)) {
-            block.checklist = reorderArrayBySubsetIds(block.checklist, orderedIds);
-            saveData();
+        if (activeChecklistModalState.mode === 'pack') {
+            ensureChecklistCollections(appData);
+            const pack = appData.checklistPacks.find(p => p.id === activeChecklistModalState.packId);
+            if (pack && Array.isArray(pack.items)) {
+                pack.items = reorderArrayBySubsetIds(pack.items, orderedIds);
+                saveData();
+            }
+        } else {
+            const tpl = appData.templates.find(t => t.id === activeChecklistModalState.tplId);
+            const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === activeChecklistModalState.blockId) : null;
+            if (block && Array.isArray(block.checklist)) {
+                block.checklist = reorderArrayBySubsetIds(block.checklist, orderedIds);
+                saveData();
+            }
         }
     }
 }
@@ -2435,6 +3361,7 @@ history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
 
 // Initial local render + immediate cloud sync
 renderCategoryDraftSubcategories();
+resetChecklistPackForm();
 renderApp();
 pullFromCloud();
 

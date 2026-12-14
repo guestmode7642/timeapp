@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
 
@@ -38,16 +38,17 @@
                 </div>
             </div>
 
-            <nav class="nav-bar" aria-label="Main Navigation">
+            <nav class="nav-bar nav-bar-5" aria-label="Main Navigation">
                 <button onclick="switchTab('dashboard')" id="btn-dashboard" class="nav-btn active">Today</button>
+                <button onclick="switchTab('calendar')" id="btn-calendar" class="nav-btn">Calendar</button>
                 <button onclick="switchTab('tasks')" id="btn-tasks" class="nav-btn">Tasks</button>
-                <button onclick="switchTab('analytics')" id="btn-analytics" class="nav-btn">Analytics</button>
+                <button onclick="switchTab('analytics')" id="btn-analytics" class="nav-btn">Stats</button>
                 <button onclick="switchTab('templates')" id="btn-templates" class="nav-btn">Setup</button>
             </nav>
         </div>
     </header>
 
-    <main class="app-main">
+    <main class="app-main" id="appMainBody">
 
         <!-- ================= TAB 1: TODAY ================= -->
         <section id="tab-dashboard" class="tab-section">
@@ -84,15 +85,43 @@
                 </div>
             </div>
 
-            <!-- 2. Today's Template Checklist Panel -->
+            <!-- 2. Today's Unified Checklists Panel (Quick Checks + Scheduled Packs + Template Blocks) -->
             <div class="panel" id="todayChecklistPanel">
                 <div class="panel-header">
                     <div>
-                        <h3 class="panel-title" id="todayChecklistTitle">✅ Today's Template Checklist</h3>
-                        <p class="panel-sub" id="checklistTemplateSub">Routine checks grouped by schedule block from today's active template.</p>
+                        <h3 class="panel-title" id="todayChecklistTitle">✅ Today's Checklists</h3>
+                        <p class="panel-sub" id="checklistTemplateSub">Template routines, scheduled packs, and on-the-go quick checks.</p>
                     </div>
-                    <span class="counter-pill" id="checklistProgressCount">0 / 0 Done</span>
+                    <div class="btn-row" style="align-items:center;">
+                        <span class="counter-pill" id="checklistProgressCount">0 / 0 Done</span>
+                        <button type="button" id="toggleQuickCheckBtn" onclick="toggleQuickCheckForm()" class="btn btn-primary btn-sm">+ Quick Check</button>
+                    </div>
                 </div>
+
+                <!-- Inline On-the-Go Quick Check Form -->
+                <div id="quickCheckEntryBox" class="quick-check-box stack-sm hidden">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="quickCheckTitle">Quick Check Title</label>
+                            <input type="text" id="quickCheckTitle" placeholder="e.g. Call technician / Buy groceries" class="form-input">
+                        </div>
+                        <div>
+                            <label class="form-label" for="quickCheckDesc">Note (Optional)</label>
+                            <input type="text" id="quickCheckDesc" placeholder="Any quick reminder..." class="form-input">
+                        </div>
+                    </div>
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; flex-wrap:wrap;">
+                        <label class="checkbox-label" for="quickCheckDisciplineToggle" style="font-size:0.84rem;">
+                            <input type="checkbox" id="quickCheckDisciplineToggle" checked class="form-checkbox">
+                            <span>🎯 Count in Discipline Score</span>
+                        </label>
+                        <div class="btn-row">
+                            <button type="button" onclick="closeQuickCheckForm()" class="btn btn-secondary btn-sm">Cancel</button>
+                            <button type="button" onclick="saveQuickCheckItem()" class="btn btn-success btn-sm">Add Quick Check ✓</button>
+                        </div>
+                    </div>
+                </div>
+
                 <div id="todayChecklistContainer" class="checklist-cat-grid">
                     <!-- Populated dynamically -->
                 </div>
@@ -188,7 +217,349 @@
                 </form>
             </div>
 
-            <!-- 4. Logged History -->
+        </section>
+
+        <!-- ================= TAB 2: CALENDAR (FRONT & CENTER) ================= -->
+        <section id="tab-calendar" class="tab-section hidden">
+
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title" id="calendarPanelTitle">🗓️ Discipline Calendar &amp; Day Mapper</h3>
+                        <p class="panel-sub" id="calendarPanelSub">Click any date to inspect discipline score, edit past checklists, or edit logs.</p>
+                    </div>
+                    <div class="cal-mode-switch" role="tablist" aria-label="Calendar Mode">
+                        <button type="button" id="calModeDisciplineBtn" onclick="setCalendarViewMode('discipline')" class="cal-mode-btn active">📊 Overview</button>
+                        <button type="button" id="calModeMapBtn" onclick="setCalendarViewMode('map')" class="cal-mode-btn">🗓️ Templates</button>
+                        <button type="button" id="calModeChecklistsBtn" onclick="setCalendarViewMode('checklists')" class="cal-mode-btn">✅ Checklists</button>
+                    </div>
+                </div>
+
+                <!-- Shown only in Map Templates mode -->
+                <div id="calendarMapControls" class="stack-sm hidden">
+                    <div class="btn-row" style="justify-content:flex-end;">
+                        <button type="button" onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
+                        <button type="button" onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
+                    </div>
+                    <div id="assignmentBar" class="assignment-bar">
+                        <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
+                        <div class="btn-row" id="assignButtonsContainer">
+                            <!-- Populated dynamically -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Shown only in Map Checklists mode -->
+                <div id="calendarChecklistControls" class="stack-sm hidden">
+                    <div class="btn-row" style="justify-content:flex-end;">
+                        <button type="button" onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
+                        <button type="button" onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
+                    </div>
+                    <div id="checklistAssignmentBar" class="assignment-bar checklist-assign-bar">
+                        <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; flex-wrap:wrap; width:100%;">
+                            <span class="selected-count-badge" id="selectedChecklistCountText">0 days selected</span>
+                            <div class="btn-row" id="assignChecklistPacksContainer">
+                                <!-- Saved Checklist Pack pin/unpin buttons populated dynamically -->
+                            </div>
+                        </div>
+
+                        <!-- Drop an individual one-off check onto all selected dates -->
+                        <div class="cal-individual-check-row">
+                            <input type="text" id="calIndCheckTitle" placeholder="+ Add individual check to selected dates..." class="form-input">
+                            <input type="text" id="calIndCheckDesc" placeholder="Optional note..." class="form-input">
+                            <label class="checkbox-label" for="calIndCheckDiscipline" style="font-size:0.8rem; white-space:nowrap;">
+                                <input type="checkbox" id="calIndCheckDiscipline" checked class="form-checkbox">
+                                <span>🎯 Discipline</span>
+                            </label>
+                            <button type="button" onclick="assignIndividualCheckToSelectedDates()" class="btn btn-success btn-sm">Add to Dates ✓</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="calendarGridView" class="calendar-scroll-box">
+                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in Setup first.</p>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- ================= TAB 3: TASKS & CHECKLIST PACKS ================= -->
+        <section id="tab-tasks" class="tab-section hidden">
+
+            <!-- Clean 2-Pill Sub-Switch -->
+            <div class="subtab-bar" role="tablist" aria-label="Tasks Sections">
+                <button type="button" id="subbtn-action-tasks" onclick="switchTasksSubtab('action')" class="subtab-btn active">📌 Action Tasks</button>
+                <button type="button" id="subbtn-checklist-packs" onclick="switchTasksSubtab('packs')" class="subtab-btn">📋 Checklist Packs</button>
+            </div>
+
+            <!-- SUBTAB A: ACTION TASKS & DEADLINES -->
+            <div id="tasksSubtab-action" class="stack-lg">
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3 class="panel-title">📌 Action Tasks &amp; Deadlines</h3>
+                            <p class="panel-sub">Priorities with automatic urgency escalation — send any task straight to Today's Quick Checks.</p>
+                        </div>
+                        <span class="counter-pill" id="pendingTaskQueueCount">0 Pending</span>
+                    </div>
+
+                    <form id="taskQueueForm" onsubmit="handleTaskQueueSubmit(event)" class="sub-panel stack-md">
+                        <div class="task-form-grid">
+                            <div>
+                                <label class="form-label" for="queueTaskTitle">Task Title</label>
+                                <input type="text" id="queueTaskTitle" placeholder="Short task title..." required class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="queueTaskCategory">Category</label>
+                                <select id="queueTaskCategory" onchange="handleQueueCategoryChange()" class="form-select">
+                                    <!-- Populated dynamically -->
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label" for="queueTaskSubcategory">Subcategory</label>
+                                <select id="queueTaskSubcategory" class="form-select">
+                                    <!-- Populated dynamically -->
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="queueTaskHorizon">Time Horizon</label>
+                                <select id="queueTaskHorizon" class="form-select">
+                                    <option value="day">🔥 Within a Day (+24h)</option>
+                                    <option value="week">📌 Within a Week (+7d)</option>
+                                    <option value="month">⏳ Within a Month (+30d)</option>
+                                    <option value="year">📅 Within a Year (+365d)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline (Optional)</label>
+                                <input type="datetime-local" id="queueTaskCustomDeadline" class="form-input">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="form-label" for="queueTaskText">Task Description (Optional)</label>
+                            <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">+ Add Action Task</button>
+                        </div>
+                    </form>
+
+                    <!-- Filter & Search Bar Controls -->
+                    <div class="form-grid-4">
+                        <div class="search-input-wrap">
+                            <input type="text" id="taskSearchInput" oninput="renderTaskQueueList(); toggleSearchClearBtn(this)" placeholder="🔍 Search pending tasks..." class="form-input">
+                            <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('taskSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
+                        </div>
+                        <div>
+                            <select id="taskFilterCategory" onchange="handleTaskFilterCategoryChange()" class="form-select">
+                                <option value="all">📂 All Categories</option>
+                            </select>
+                        </div>
+                        <div>
+                            <select id="taskFilterSubcategory" onchange="renderTaskQueueList()" class="form-select">
+                                <option value="all">🗂️ All Subcategories</option>
+                            </select>
+                        </div>
+                        <div>
+                            <select id="taskFilterTimeline" onchange="renderTaskQueueList()" class="form-select">
+                                <option value="all">⏳ All Timelines</option>
+                                <option value="day">🔥 Due Within 24h (Today)</option>
+                                <option value="week">📌 Due Within a Week</option>
+                                <option value="month">⏳ Due Within a Month</option>
+                                <option value="year">📅 Due Within a Year</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="taskQueueList" class="queue-scroll-box stack-sm">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (LIST OF CHECKLISTS) -->
+            <div id="tasksSubtab-packs" class="stack-lg hidden">
+
+                <!-- 1. Create / Edit Checklist Pack -->
+                <div class="panel" id="checklistPackFormPanel">
+                    <div class="panel-header">
+                        <div>
+                            <h3 class="panel-title" id="packFormTitle">📋 Create Checklist Pack</h3>
+                            <p class="panel-sub">Template-independent checklists scheduled by weekdays, alternate weeks, intervals, or specific dates.</p>
+                        </div>
+                    </div>
+
+                    <form id="checklistPackForm" onsubmit="handleChecklistPackSubmit(event)" class="stack-md">
+                        <div class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="packName">Pack / List Name</label>
+                                <input type="text" id="packName" placeholder="e.g. Wednesday Reset, Alternate Wed Clean" required class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="packColorHex">Accent Color</label>
+                                <div class="color-picker-row">
+                                    <input type="color" id="packColor" value="#10b981" onchange="syncPackColorText(this.value)" class="color-swatch-input">
+                                    <input type="text" id="packColorHex" value="#10b981" placeholder="#10b981" oninput="syncPackColorPicker(this.value)" class="form-input font-mono">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="packScheduleType">Schedule Rule</label>
+                                <select id="packScheduleType" onchange="handlePackScheduleTypeChange()" class="form-select">
+                                    <option value="weekly">📆 Specific Weekdays / Alternate Weeks</option>
+                                    <option value="daily">🔄 Every Day (Mon–Sun)</option>
+                                    <option value="every_n_days">⏱️ Every N Days</option>
+                                    <option value="monthly">🗓️ Specific Days of Month</option>
+                                    <option value="manual">📌 Specific Dates Only (Manual / Calendar)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="form-label" for="packCategorySelect">Link Category (Optional)</label>
+                                <select id="packCategorySelect" class="form-select">
+                                    <option value="">None (Independent)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Weekly / Alternate Week Options -->
+                        <div id="packWeeklyOptions" class="sub-panel stack-sm">
+                            <div>
+                                <span class="form-label">Select Weekdays</span>
+                                <div class="weekday-picker-row" id="packWeekdayPicker">
+                                    <button type="button" class="weekday-pill" data-day="1" onclick="togglePackWeekday(1)">Mon</button>
+                                    <button type="button" class="weekday-pill" data-day="2" onclick="togglePackWeekday(2)">Tue</button>
+                                    <button type="button" class="weekday-pill" data-day="3" onclick="togglePackWeekday(3)">Wed</button>
+                                    <button type="button" class="weekday-pill" data-day="4" onclick="togglePackWeekday(4)">Thu</button>
+                                    <button type="button" class="weekday-pill" data-day="5" onclick="togglePackWeekday(5)">Fri</button>
+                                    <button type="button" class="weekday-pill" data-day="6" onclick="togglePackWeekday(6)">Sat</button>
+                                    <button type="button" class="weekday-pill" data-day="0" onclick="togglePackWeekday(0)">Sun</button>
+                                </div>
+                            </div>
+                            <div class="form-grid-2">
+                                <div>
+                                    <label class="form-label" for="packIntervalWeeks">Repeat Cadence</label>
+                                    <select id="packIntervalWeeks" class="form-select">
+                                        <option value="1">Every week</option>
+                                        <option value="2">Every 2 weeks (Alternate)</option>
+                                        <option value="3">Every 3 weeks</option>
+                                        <option value="4">Every 4 weeks</option>
+                                    </select>
+                                </div>
+                                <div style="display:flex; align-items:flex-end;">
+                                    <p class="panel-sub" style="margin:0; font-size:0.78rem;">Alternate weeks anchor to the Start Date below so past discipline scores stay protected.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Every N Days Options -->
+                        <div id="packEveryNDaysOptions" class="sub-panel hidden">
+                            <label class="form-label" for="packIntervalDays">Repeat Every (Days)</label>
+                            <input type="number" id="packIntervalDays" min="1" max="365" value="2" class="form-input" style="max-width: 180px;">
+                        </div>
+
+                        <!-- Monthly Options -->
+                        <div id="packMonthlyOptions" class="sub-panel hidden">
+                            <label class="form-label" for="packMonthDays">Days of Month (comma-separated, 1–31)</label>
+                            <input type="text" id="packMonthDays" placeholder="e.g. 1, 15, 28" class="form-input">
+                        </div>
+
+                        <!-- Start / End Date Anchor -->
+                        <div id="packDateBoundsRow" class="form-grid-2">
+                            <div>
+                                <label class="form-label" for="packStartDate">Start Date (Anchor — defaults to Today)</label>
+                                <input type="date" id="packStartDate" class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="packEndDate">End Date (Optional)</label>
+                                <input type="date" id="packEndDate" class="form-input">
+                            </div>
+                        </div>
+
+                        <!-- Specific Pinned Dates (works standalone or as bonus dates) -->
+                        <div class="sub-panel stack-sm">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                <span class="form-label" style="margin-bottom:0;">📌 Specific Pinned Dates (Also editable from Calendar ➔ ✅ Checklists)</span>
+                            </div>
+                            <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                                <input type="date" id="packAddSpecificDateInput" class="form-input" style="max-width: 210px;">
+                                <button type="button" onclick="addSpecificDateToDraftPack()" class="btn btn-secondary btn-sm">+ Pin Date</button>
+                            </div>
+                            <div id="packSpecificDatesChips" class="date-chip-list">
+                                <!-- Populated dynamically -->
+                            </div>
+                        </div>
+
+                        <!-- Repeatable Checklist Items inside Pack -->
+                        <div class="sub-panel stack-sm">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                <span class="form-label" style="margin-bottom:0;">✅ Checklist Items in This Pack</span>
+                                <button type="button" onclick="openPackItemEntryBox()" class="btn btn-secondary btn-sm">+ Add Item</button>
+                            </div>
+
+                            <div id="packItemEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                <div>
+                                    <label class="form-label" for="packItemTitle">Item Title</label>
+                                    <input type="text" id="packItemTitle" placeholder="e.g. Change bedsheets / Clean desk" class="form-input">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="packItemDesc">Description (Optional)</label>
+                                    <textarea id="packItemDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
+                                </div>
+                                <label class="checkbox-label" for="packItemDisciplineToggle" style="font-size:0.82rem;">
+                                    <input type="checkbox" id="packItemDisciplineToggle" checked class="form-checkbox">
+                                    <span>🎯 Count in Discipline Score</span>
+                                </label>
+                                <div class="btn-row" style="justify-content:flex-end;">
+                                    <button type="button" onclick="closePackItemEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
+                                    <button type="button" id="savePackItemBtn" onclick="saveDraftPackItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
+                                </div>
+                            </div>
+
+                            <div id="packDraftItemsContainer" class="stack-sm">
+                                <!-- Populated dynamically -->
+                            </div>
+                        </div>
+
+                        <div class="form-actions" style="gap: 0.5rem;">
+                            <button type="button" id="cancelPackEditBtn" onclick="cancelChecklistPackEdit()" class="btn btn-secondary hidden">Cancel Edit</button>
+                            <button type="submit" id="packSubmitBtn" class="btn btn-primary">Save Checklist Pack</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- 2. Saved Checklist Packs List -->
+                <div class="panel">
+                    <div class="panel-header">
+                        <div>
+                            <h3 class="panel-title">Saved Checklist Packs</h3>
+                            <p class="panel-sub">Reusable lists automatically activate on matching days and feed into Today &amp; Discipline Score.</p>
+                        </div>
+                        <span class="counter-pill" id="savedPacksCount">0 Packs</span>
+                    </div>
+                    <div class="search-input-wrap">
+                        <input type="text" id="packSearchInput" oninput="renderChecklistPacksList(); toggleSearchClearBtn(this)" placeholder="🔍 Search checklist packs or items..." class="form-input">
+                        <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('packSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
+                    </div>
+                    <div id="checklistPacksListContainer" class="stack-md">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- ================= TAB 4: STATS (HISTORY, KPIs & BREAKDOWN) ================= -->
+        <section id="tab-analytics" class="tab-section hidden">
+
+            <!-- 1. Logged History -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
@@ -221,105 +592,7 @@
                 </div>
             </div>
 
-        </section>
-
-        <!-- ================= TAB 2: ACTION TASKS & DEADLINES ================= -->
-        <section id="tab-tasks" class="tab-section hidden">
-
-            <!-- Action Tasks Queue Panel -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">📌 Action Tasks &amp; Deadlines</h3>
-                        <p class="panel-sub">Priorities with title, description, and automatic urgency escalation.</p>
-                    </div>
-                    <span class="counter-pill" id="pendingTaskQueueCount">0 Pending</span>
-                </div>
-
-                <form id="taskQueueForm" onsubmit="handleTaskQueueSubmit(event)" class="sub-panel stack-md">
-                    <div class="task-form-grid">
-                        <div>
-                            <label class="form-label" for="queueTaskTitle">Task Title</label>
-                            <input type="text" id="queueTaskTitle" placeholder="Short task title..." required class="form-input">
-                        </div>
-                        <div>
-                            <label class="form-label" for="queueTaskCategory">Category</label>
-                            <select id="queueTaskCategory" onchange="handleQueueCategoryChange()" class="form-select">
-                                <!-- Populated dynamically -->
-                            </select>
-                        </div>
-                        <div>
-                            <label class="form-label" for="queueTaskSubcategory">Subcategory</label>
-                            <select id="queueTaskSubcategory" class="form-select">
-                                <!-- Populated dynamically -->
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="form-grid-2">
-                        <div>
-                            <label class="form-label" for="queueTaskHorizon">Time Horizon</label>
-                            <select id="queueTaskHorizon" class="form-select">
-                                <option value="day">🔥 Within a Day (+24h)</option>
-                                <option value="week">📌 Within a Week (+7d)</option>
-                                <option value="month">⏳ Within a Month (+30d)</option>
-                                <option value="year">📅 Within a Year (+365d)</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline (Optional)</label>
-                            <input type="datetime-local" id="queueTaskCustomDeadline" class="form-input">
-                        </div>
-                    </div>
-
-                    <div>
-                        <label class="form-label" for="queueTaskText">Task Description (Optional)</label>
-                        <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
-                    </div>
-
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">+ Add Action Task</button>
-                    </div>
-                </form>
-
-                <!-- Filter & Search Bar Controls -->
-                <div class="form-grid-4">
-                    <div class="search-input-wrap">
-                        <input type="text" id="taskSearchInput" oninput="renderTaskQueueList(); toggleSearchClearBtn(this)" placeholder="🔍 Search pending tasks..." class="form-input">
-                        <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('taskSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
-                    </div>
-                    <div>
-                        <select id="taskFilterCategory" onchange="handleTaskFilterCategoryChange()" class="form-select">
-                            <option value="all">📂 All Categories</option>
-                        </select>
-                    </div>
-                    <div>
-                        <select id="taskFilterSubcategory" onchange="renderTaskQueueList()" class="form-select">
-                            <option value="all">🗂️ All Subcategories</option>
-                        </select>
-                    </div>
-                    <div>
-                        <select id="taskFilterTimeline" onchange="renderTaskQueueList()" class="form-select">
-                            <option value="all">⏳ All Timelines</option>
-                            <option value="day">🔥 Due Within 24h (Today)</option>
-                            <option value="week">📌 Due Within a Week</option>
-                            <option value="month">⏳ Due Within a Month</option>
-                            <option value="year">📅 Due Within a Year</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div id="taskQueueList" class="queue-scroll-box stack-sm">
-                    <!-- Populated dynamically -->
-                </div>
-            </div>
-
-        </section>
-
-        <!-- ================= TAB 3: ANALYTICS, TENURE & CALENDAR ================= -->
-        <section id="tab-analytics" class="tab-section hidden">
-
-            <!-- 1. Top 4 KPI Metric Blocks -->
+            <!-- 2. Top 4 KPI Metric Blocks -->
             <div class="metric-grid">
                 <div class="metric-card metric-sky">
                     <div class="metric-top">
@@ -358,7 +631,7 @@
                 </div>
             </div>
 
-            <!-- 2. Category Breakdown -->
+            <!-- 3. Category Breakdown -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
@@ -371,66 +644,9 @@
                 </div>
             </div>
 
-            <!-- 3. Define Tenure Period -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">1. Define Tenure Period</h3>
-                        <p class="panel-sub">Set master start and end boundaries for your time pool and calendar below.</p>
-                    </div>
-                </div>
-                <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
-                    <div class="form-grid-2">
-                        <div>
-                            <label class="form-label" for="startDate">Start Date &amp; Time</label>
-                            <input type="datetime-local" id="startDate" required class="form-input">
-                        </div>
-                        <div>
-                            <label class="form-label" for="endDate">End Date &amp; Time</label>
-                            <input type="datetime-local" id="endDate" required class="form-input">
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">Save Tenure</button>
-                    </div>
-                </form>
-            </div>
-
-            <!-- 4. Discipline Calendar & Day Mapper -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title" id="calendarPanelTitle">2. Discipline Calendar &amp; Day Mapper</h3>
-                        <p class="panel-sub" id="calendarPanelSub">Click any date to inspect discipline score, edit past checklists, or edit logs.</p>
-                    </div>
-                    <div class="cal-mode-switch" role="tablist" aria-label="Calendar Mode">
-                        <button type="button" id="calModeDisciplineBtn" onclick="setCalendarViewMode('discipline')" class="cal-mode-btn active">📊 Discipline &amp; History</button>
-                        <button type="button" id="calModeMapBtn" onclick="setCalendarViewMode('map')" class="cal-mode-btn">🗓️ Map Templates</button>
-                    </div>
-                </div>
-
-                <!-- Shown only in Map Templates mode -->
-                <div id="calendarMapControls" class="stack-sm hidden">
-                    <div class="btn-row" style="justify-content:flex-end;">
-                        <button type="button" onclick="selectAllDays()" class="btn btn-secondary btn-sm">Select All</button>
-                        <button type="button" onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Clear Selection</button>
-                    </div>
-                    <div id="assignmentBar" class="assignment-bar">
-                        <span class="selected-count-badge" id="selectedCountText">0 days selected</span>
-                        <div class="btn-row" id="assignButtonsContainer">
-                            <!-- Populated dynamically -->
-                        </div>
-                    </div>
-                </div>
-
-                <div id="calendarGridView" class="calendar-scroll-box">
-                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>
-                </div>
-            </div>
-
         </section>
 
-        <!-- ================= TAB 4: SETUP (TEMPLATES & CATEGORIES) ================= -->
+        <!-- ================= TAB 5: SETUP (TEMPLATES, CATEGORIES & TENURE) ================= -->
         <section id="tab-templates" class="tab-section hidden">
 
             <!-- Top Row: Balanced 2-Column Schedule Builders -->
@@ -691,6 +907,31 @@
                 </div>
             </div>
 
+            <!-- Define Tenure Period (moved from Analytics) -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">4. Define Tenure Period</h3>
+                        <p class="panel-sub">Set master start and end boundaries for your hour bank and Calendar.</p>
+                    </div>
+                </div>
+                <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="startDate">Start Date &amp; Time</label>
+                            <input type="datetime-local" id="startDate" required class="form-input">
+                        </div>
+                        <div>
+                            <label class="form-label" for="endDate">End Date &amp; Time</label>
+                            <input type="datetime-local" id="endDate" required class="form-input">
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Tenure</button>
+                    </div>
+                </form>
+            </div>
+
         </section>
 
         <!-- ================= DAY DISCIPLINE INSPECTOR & EDITOR MODAL ================= -->
@@ -934,8 +1175,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=6"></script>
-    <script src="render.js?v=6"></script>
-    <script src="handlers.js?v=6"></script>
+    <script src="state.js?v=7"></script>
+    <script src="render.js?v=7"></script>
+    <script src="handlers.js?v=7"></script>
 </body>
 </html>

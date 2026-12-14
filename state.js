@@ -32,8 +32,18 @@ function getDefaultAppData() {
             }
         ],
         dayMappings: {},
-        tasksQueue: []
+        tasksQueue: [],
+        checklistPacks: [],
+        adHocChecklists: {}
     };
+}
+
+function ensureChecklistCollections(data) {
+    if (!data || typeof data !== 'object') return;
+    if (!Array.isArray(data.checklistPacks)) data.checklistPacks = [];
+    if (!data.adHocChecklists || typeof data.adHocChecklists !== 'object' || Array.isArray(data.adHocChecklists)) {
+        data.adHocChecklists = {};
+    }
 }
 
 let authSession = JSON.parse(localStorage.getItem('timeLedgerSession')) || null; // { username, token }
@@ -46,12 +56,18 @@ function getActiveStorageKey() {
 
 function loadInitialAppData() {
     const activeData = JSON.parse(localStorage.getItem(getActiveStorageKey()));
-    if (activeData) return activeData;
+    if (activeData) {
+        ensureChecklistCollections(activeData);
+        return activeData;
+    }
 
     // Only read legacy unprefixed localStorage when logged out (prevents cross-account leaks)
     if (!authSession || !authSession.username) {
         const legacy = JSON.parse(localStorage.getItem('timeLedgerData'));
-        if (legacy) return legacy;
+        if (legacy) {
+            ensureChecklistCollections(legacy);
+            return legacy;
+        }
     }
     return getDefaultAppData();
 }
@@ -59,9 +75,10 @@ function loadInitialAppData() {
 let appData = loadInitialAppData();
 let selectedDatesSet = new Set();
 
-// UI State for Hybrid Past-Day Editing & Calendar Discipline Mode
+// UI State for Hybrid Past-Day Editing, 3-Mode Calendar & Tasks Subtabs
 let activeViewDateStr = ''; // Empty string = real Today; 'YYYY-MM-DD' = selected date
-let calendarViewMode = 'discipline'; // 'discipline' | 'map'
+let calendarViewMode = 'discipline'; // 'discipline' | 'map' | 'checklists'
+let activeTasksSubtab = 'action'; // 'action' | 'packs'
 
 function hasMeaningfulLocalData(data) {
     if (!data || typeof data !== 'object') return false;
@@ -70,6 +87,8 @@ function hasMeaningfulLocalData(data) {
     if (Array.isArray(data.tasks) && data.tasks.length > 0) return true;
     if (Array.isArray(data.tasksQueue) && data.tasksQueue.length > 0) return true;
     if (data.dayMappings && Object.keys(data.dayMappings).length > 0) return true;
+    if (Array.isArray(data.checklistPacks) && data.checklistPacks.length > 0) return true;
+    if (data.adHocChecklists && Object.keys(data.adHocChecklists).length > 0) return true;
     return false;
 }
 
@@ -159,6 +178,211 @@ function getBlockDurationMins(startTime, endTime) {
     let endMins = eH * 60 + eM;
     if (endMins === 0 && startMins > 0) endMins = 1440;
     return Math.max(0, endMins - startMins);
+}
+
+// ==========================================================================
+// INDEPENDENT CHECKLIST PACKS & AD-HOC QUICK CHECKS ENGINE
+// ==========================================================================
+
+const WEEKDAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function isPackPinnedOnDate(pack, dateStr) {
+    if (!pack || !pack.schedule || !Array.isArray(pack.schedule.specificDates)) return false;
+    return pack.schedule.specificDates.includes(dateStr);
+}
+
+function isPackSkippedOnDate(pack, dateStr) {
+    if (!pack || !pack.schedule || !Array.isArray(pack.schedule.excludedDates)) return false;
+    return pack.schedule.excludedDates.includes(dateStr);
+}
+
+function isPackActiveOnDate(pack, dateStr) {
+    if (!pack || !dateStr) return false;
+    const sch = pack.schedule || { type: 'manual' };
+
+    // Explicit per-date skip override always wins
+    if (Array.isArray(sch.excludedDates) && sch.excludedDates.includes(dateStr)) {
+        return false;
+    }
+
+    // Explicit pinned specific date always activates (works standalone or as bonus date)
+    if (Array.isArray(sch.specificDates) && sch.specificDates.includes(dateStr)) {
+        return true;
+    }
+
+    const type = sch.type || 'manual';
+    if (type === 'manual') return false;
+
+    const startDate = sch.startDate || '';
+    const endDate = sch.endDate || '';
+    if (startDate && dateStr < startDate) return false;
+    if (endDate && dateStr > endDate) return false;
+
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (!y || !m || !d) return false;
+    const targetUtc = Date.UTC(y, m - 1, d);
+    const targetDow = new Date(targetUtc).getUTCDay();
+
+    const anchorStr = startDate || getLocalDateKey();
+    const [ay, am, ad] = anchorStr.split('-').map(Number);
+    const anchorUtc = Date.UTC(ay, am - 1, ad);
+    const dayDiff = Math.round((targetUtc - anchorUtc) / 86400000);
+
+    if (type === 'daily') {
+        return dayDiff >= 0;
+    }
+
+    if (type === 'weekly') {
+        const weekdays = Array.isArray(sch.weekdays) ? sch.weekdays.map(Number) : [];
+        if (!weekdays.includes(targetDow)) return false;
+
+        const intervalWeeks = Math.max(1, parseInt(sch.intervalWeeks, 10) || 1);
+        if (intervalWeeks === 1) return true;
+
+        // Monday-based ISO calendar week anchor so multi-day packs (e.g. Mon+Wed every 2w) stay in sync
+        const anchorDow = new Date(anchorUtc).getUTCDay();
+        const anchorMonOffset = (anchorDow + 6) % 7;
+        const targetMonOffset = (targetDow + 6) % 7;
+        const anchorWeekStart = anchorUtc - anchorMonOffset * 86400000;
+        const targetWeekStart = targetUtc - targetMonOffset * 86400000;
+        const weekDiff = Math.round((targetWeekStart - anchorWeekStart) / (7 * 86400000));
+
+        return weekDiff >= 0 && (weekDiff % intervalWeeks === 0);
+    }
+
+    if (type === 'every_n_days') {
+        const intervalDays = Math.max(1, parseInt(sch.intervalDays, 10) || 1);
+        return dayDiff >= 0 && (dayDiff % intervalDays === 0);
+    }
+
+    if (type === 'monthly') {
+        const monthDays = Array.isArray(sch.monthDays) ? sch.monthDays.map(Number) : [];
+        return monthDays.includes(d);
+    }
+
+    return false;
+}
+
+function formatPackScheduleSummary(pack) {
+    if (!pack || !pack.schedule) return 'Manual';
+    const sch = pack.schedule;
+    const type = sch.type || 'manual';
+    const pinnedCount = Array.isArray(sch.specificDates) ? sch.specificDates.length : 0;
+
+    let base = 'Pinned Dates';
+    if (type === 'daily') {
+        base = 'Every Day';
+    } else if (type === 'weekly') {
+        const days = Array.isArray(sch.weekdays) ? sch.weekdays.map(Number) : [];
+        const ordered = [1, 2, 3, 4, 5, 6, 0].filter(d => days.includes(d));
+        const dayNames = ordered.length === 7
+            ? 'Mon–Sun'
+            : (ordered.length > 0 ? ordered.map(d => WEEKDAY_SHORT_NAMES[d]).join(', ') : 'No days');
+        const iv = Math.max(1, parseInt(sch.intervalWeeks, 10) || 1);
+        if (iv === 1) base = `Every ${dayNames}`;
+        else if (iv === 2) base = `Alt ${dayNames} (2w)`;
+        else base = `Every ${iv}w: ${dayNames}`;
+    } else if (type === 'every_n_days') {
+        const iv = Math.max(1, parseInt(sch.intervalDays, 10) || 1);
+        base = iv === 1 ? 'Every Day' : `Every ${iv} Days`;
+    } else if (type === 'monthly') {
+        const md = Array.isArray(sch.monthDays) ? sch.monthDays.map(Number).filter(n => n >= 1 && n <= 31) : [];
+        base = md.length > 0 ? `Monthly: ${md.join(', ')}` : 'Monthly';
+    } else if (type === 'manual') {
+        return pinnedCount > 0 ? `Pinned (${pinnedCount}d)` : 'Manual (Unpinned)';
+    }
+
+    return pinnedCount > 0 ? `${base} +${pinnedCount}d` : base;
+}
+
+function getActivePacksForDate(dateStr) {
+    ensureChecklistCollections(appData);
+    return appData.checklistPacks.filter(p => isPackActiveOnDate(p, dateStr));
+}
+
+function getSkippedPacksForDate(dateStr) {
+    ensureChecklistCollections(appData);
+    return appData.checklistPacks.filter(p => isPackSkippedOnDate(p, dateStr));
+}
+
+function getAdHocChecklistsForDate(dateStr) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr];
+    return Array.isArray(list) ? list : [];
+}
+
+function getDayChecklistDotColors(dateStr) {
+    ensureChecklistCollections(appData);
+    const colors = [];
+    const activePacks = getActivePacksForDate(dateStr);
+    activePacks.forEach(p => {
+        if (p.color && !colors.includes(p.color)) colors.push(p.color);
+    });
+    const adHoc = getAdHocChecklistsForDate(dateStr);
+    if (adHoc.length > 0 && !colors.includes('#22d3ee')) {
+        colors.push('#22d3ee');
+    }
+    return colors.slice(0, 4);
+}
+
+// Unified 3-layer checklist collector (Quick Checks + Active Packs + Template Blocks)
+function getAllChecklistsForDate(dateStr) {
+    ensureChecklistCollections(appData);
+    const all = [];
+
+    // Layer 1: On-the-go Individual Quick Checks pinned to dateStr
+    getAdHocChecklistsForDate(dateStr).forEach(item => {
+        all.push({
+            source: 'adhoc',
+            id: item.id,
+            title: item.title,
+            description: item.description || '',
+            countInDiscipline: item.countInDiscipline !== false,
+            isDone: Boolean(item.done),
+            item
+        });
+    });
+
+    // Layer 2: Template-Independent Checklist Packs active on dateStr
+    getActivePacksForDate(dateStr).forEach(pack => {
+        (pack.items || []).forEach(item => {
+            all.push({
+                source: 'pack',
+                packId: pack.id,
+                pack,
+                id: item.id,
+                title: item.title,
+                description: item.description || '',
+                countInDiscipline: item.countInDiscipline !== false,
+                isDone: Array.isArray(item.completedDates) && item.completedDates.includes(dateStr),
+                item
+            });
+        });
+    });
+
+    // Layer 3: Mapped Template Block Checklists
+    const tplId = appData.dayMappings ? appData.dayMappings[dateStr] : null;
+    const tpl = tplId ? (appData.templates || []).find(t => t.id === tplId) : null;
+    if (tpl && Array.isArray(tpl.blocks)) {
+        tpl.blocks.forEach(block => {
+            (block.checklist || []).forEach(item => {
+                all.push({
+                    source: 'template',
+                    tplId: tpl.id,
+                    blockId: block.id,
+                    block,
+                    id: item.id,
+                    title: item.title,
+                    description: item.description || '',
+                    countInDiscipline: item.countInDiscipline !== false,
+                    isDone: Array.isArray(item.completedDates) && item.completedDates.includes(dateStr),
+                    item
+                });
+            });
+        });
+    }
+
+    return all;
 }
 
 // --- Sweep-Line Progress Calculator for Planned Schedule Blocks ---
@@ -265,7 +489,7 @@ function getScheduleBlockProgress(dateStr, startTime, endTime) {
 }
 
 // ==========================================================================
-// DISCIPLINE SCORING ENGINE (FLEXIBLE ALIGNMENT + RED-TO-GREEN SPECTRUM)
+// DISCIPLINE SCORING ENGINE (FLEXIBLE ALIGNMENT + 3-LAYER CHECKLISTS)
 // ==========================================================================
 
 // Smooth continuous Red (0%) -> Amber (50%) -> Emerald Green (100%)
@@ -331,7 +555,9 @@ function getTasksForDate(dateStr) {
         .sort((a, b) => new Date(a.from).getTime() - new Date(b.from).getTime());
 }
 
-// Computes flexible daily discipline (65% Plan Adherence + 35% Checklists, auto-weighted)
+// Computes flexible daily discipline (65% Plan Adherence + 35% Checklists, auto-weighted).
+// Evaluates days even with NO template mapped if Checklist Packs or Quick Checks exist;
+// exempts days that have neither scored planned hours nor scored checklists.
 function calculateDayDiscipline(dateStr) {
     const todayStr = getLocalDateKey();
     const isToday = dateStr === todayStr;
@@ -340,28 +566,6 @@ function calculateDayDiscipline(dateStr) {
 
     const tplId = appData.dayMappings ? appData.dayMappings[dateStr] : null;
     const tpl = tplId ? (appData.templates || []).find(t => t.id === tplId) : null;
-
-    if (!tpl) {
-        return {
-            dateStr,
-            hasTemplate: false,
-            template: null,
-            isToday,
-            isFuture,
-            isPast,
-            hasScore: false,
-            score: null,
-            planPct: null,
-            checklistPct: null,
-            plannedHrs: 0,
-            matchedHrs: 0,
-            loggedCountedHrs: 0,
-            totalChecklist: 0,
-            doneChecklist: 0,
-            allChecklistCount: 0,
-            buckets: []
-        };
-    }
 
     const [y, m, d] = dateStr.split('-').map(Number);
     const dayStartMs = new Date(y, m - 1, d, 0, 0, 0, 0).getTime();
@@ -385,93 +589,96 @@ function calculateDayDiscipline(dateStr) {
 
     const plannedMap = {};
     const loggedMap = {};
-    let totalChecklist = 0;
-    let doneChecklist = 0;
-    let allChecklistCount = 0;
 
     const addMapVal = (map, catId, subId, hrs) => {
         const key = `${catId}::${subId || 'sub_general'}`;
         map[key] = (map[key] || 0) + hrs;
     };
 
-    // 1. Collect planned hours & checklists from the mapped template
-    (tpl.blocks || []).forEach(b => {
-        const [startH, startM] = (b.start || '').split(':').map(Number);
-        const [endH, endM] = (b.end || '').split(':').map(Number);
-        if (![startH, startM, endH, endM].some(isNaN)) {
-            const startMins = startH * 60 + startM;
-            let endMins = endH * 60 + endM;
-            if (endMins === 0 && startMins > 0) endMins = 1440;
+    // 1. Collect planned hours from mapped template (if mapped)
+    if (tpl && Array.isArray(tpl.blocks)) {
+        tpl.blocks.forEach(b => {
+            const [startH, startM] = (b.start || '').split(':').map(Number);
+            const [endH, endM] = (b.end || '').split(':').map(Number);
+            if (![startH, startM, endH, endM].some(isNaN)) {
+                const startMins = startH * 60 + startM;
+                let endMins = endH * 60 + endM;
+                if (endMins === 0 && startMins > 0) endMins = 1440;
 
-            if (endMins > startMins) {
-                const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
-                const blockEndMs = new Date(y, m - 1, d, 0, endMins, 0, 0).getTime();
-                const ovStart = Math.max(blockStartMs, winStartMs);
-                const ovEnd = Math.min(blockEndMs, winEndMs);
+                if (endMins > startMins) {
+                    const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
+                    const blockEndMs = new Date(y, m - 1, d, 0, endMins, 0, 0).getTime();
+                    const ovStart = Math.max(blockStartMs, winStartMs);
+                    const ovEnd = Math.min(blockEndMs, winEndMs);
 
-                if (ovEnd > ovStart) {
-                    const durHrs = (ovEnd - ovStart) / 3600000;
-                    if (Array.isArray(b.splits) && b.splits.length > 0) {
-                        b.splits.forEach(s => {
-                            if (s.isRemainder) return;
-                            const pct = parseFloat(s.percentage) || 0;
-                            const shareHrs = durHrs * (pct / 100);
-                            const subId = s.subcategoryId || 'sub_general';
-                            if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
-                                addMapVal(plannedMap, s.categoryId, subId, shareHrs);
+                    if (ovEnd > ovStart) {
+                        const durHrs = (ovEnd - ovStart) / 3600000;
+                        if (Array.isArray(b.splits) && b.splits.length > 0) {
+                            b.splits.forEach(s => {
+                                if (s.isRemainder) return;
+                                const pct = parseFloat(s.percentage) || 0;
+                                const shareHrs = durHrs * (pct / 100);
+                                const subId = s.subcategoryId || 'sub_general';
+                                if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
+                                    addMapVal(plannedMap, s.categoryId, subId, shareHrs);
+                                }
+                            });
+                        } else {
+                            const subId = b.subcategoryId || 'sub_general';
+                            if (isSubcategoryCountedInDiscipline(b.categoryId, subId)) {
+                                addMapVal(plannedMap, b.categoryId, subId, durHrs);
                             }
-                        });
-                    } else {
-                        const subId = b.subcategoryId || 'sub_general';
-                        if (isSubcategoryCountedInDiscipline(b.categoryId, subId)) {
-                            addMapVal(plannedMap, b.categoryId, subId, durHrs);
                         }
                     }
                 }
             }
-        }
+        });
+    }
 
-        // Checklists are scored independently of category toggle
-        (b.checklist || []).forEach(item => {
-            allChecklistCount++;
-            if (isChecklistItemCountedInDiscipline(item)) {
-                totalChecklist++;
-                if (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr)) {
-                    doneChecklist++;
+    // 2. Collect ALL 3 checklist layers (Quick Checks + Active Packs + Template Blocks)
+    const allChecks = getAllChecklistsForDate(dateStr);
+    let totalChecklist = 0;
+    let doneChecklist = 0;
+    const allChecklistCount = allChecks.length;
+
+    allChecks.forEach(entry => {
+        if (entry.countInDiscipline) {
+            totalChecklist++;
+            if (entry.isDone) doneChecklist++;
+        }
+    });
+
+    // 3. Collect logged & allocated hours for this date (only needed if planned hours exist)
+    if (Object.keys(plannedMap).length > 0) {
+        (appData.tasks || []).forEach(t => {
+            const f = new Date(t.from).getTime();
+            const to = new Date(t.to).getTime();
+            if (isNaN(f) || isNaN(to) || to <= f) return;
+
+            const ovStart = Math.max(f, winStartMs);
+            const ovEnd = Math.min(to, winEndMs);
+            if (ovEnd <= ovStart) return;
+
+            const ovHrs = (ovEnd - ovStart) / 3600000;
+            if (Array.isArray(t.splits)) {
+                t.splits.forEach(s => {
+                    const pct = parseFloat(s.percentage) || 0;
+                    const shareHrs = ovHrs * (pct / 100);
+                    const subId = s.subcategoryId || 'sub_general';
+                    if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
+                        addMapVal(loggedMap, s.categoryId, subId, shareHrs);
+                    }
+                });
+            } else {
+                const subId = t.subcategoryId || 'sub_general';
+                if (isSubcategoryCountedInDiscipline(t.categoryId, subId)) {
+                    addMapVal(loggedMap, t.categoryId, subId, ovHrs);
                 }
             }
         });
-    });
+    }
 
-    // 2. Collect logged & allocated hours for this date
-    (appData.tasks || []).forEach(t => {
-        const f = new Date(t.from).getTime();
-        const to = new Date(t.to).getTime();
-        if (isNaN(f) || isNaN(to) || to <= f) return;
-
-        const ovStart = Math.max(f, winStartMs);
-        const ovEnd = Math.min(to, winEndMs);
-        if (ovEnd <= ovStart) return;
-
-        const ovHrs = (ovEnd - ovStart) / 3600000;
-        if (Array.isArray(t.splits)) {
-            t.splits.forEach(s => {
-                const pct = parseFloat(s.percentage) || 0;
-                const shareHrs = ovHrs * (pct / 100);
-                const subId = s.subcategoryId || 'sub_general';
-                if (shareHrs > 0 && isSubcategoryCountedInDiscipline(s.categoryId, subId)) {
-                    addMapVal(loggedMap, s.categoryId, subId, shareHrs);
-                }
-            });
-        } else {
-            const subId = t.subcategoryId || 'sub_general';
-            if (isSubcategoryCountedInDiscipline(t.categoryId, subId)) {
-                addMapVal(loggedMap, t.categoryId, subId, ovHrs);
-            }
-        }
-    });
-
-    // 3. Flexible Alignment Calculation (capped per Category+Subcategory bucket)
+    // 4. Flexible Alignment Calculation (capped per Category+Subcategory bucket)
     let plannedHrs = 0;
     let matchedHrs = 0;
     const buckets = [];
@@ -511,7 +718,7 @@ function calculateDayDiscipline(dateStr) {
 
     return {
         dateStr,
-        hasTemplate: true,
+        hasTemplate: Boolean(tpl),
         template: tpl,
         isToday,
         isFuture,
@@ -530,7 +737,7 @@ function calculateDayDiscipline(dateStr) {
     };
 }
 
-// Aggregates monthly discipline across completed past mapped days (falls back to Today if Day 1)
+// Aggregates monthly discipline across completed past scored days (falls back to Today if Day 1)
 function calculateMonthDiscipline(year, monthIndex) {
     const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
     const tenureStart = appData.tenure && appData.tenure.start ? new Date(appData.tenure.start) : null;
@@ -725,6 +932,7 @@ async function pullFromCloud(forceOverwrite = false) {
         const isLocalFreshInstall = !hasMeaningfulLocalData(appData);
 
         if (forceOverwrite || isLocalFreshInstall || cloudTime >= localTime) {
+            ensureChecklistCollections(cloudData);
             appData = cloudData;
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
             if (typeof renderApp === 'function') renderApp();
@@ -738,6 +946,7 @@ async function pullFromCloud(forceOverwrite = false) {
 }
 
 function saveData() {
+    ensureChecklistCollections(appData);
     appData.updatedAt = Date.now();
     localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
     renderApp();

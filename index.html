@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=7">
+    <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
 
@@ -38,11 +38,10 @@
                 </div>
             </div>
 
-            <nav class="nav-bar nav-bar-5" aria-label="Main Navigation">
+            <nav class="nav-bar" aria-label="Main Navigation">
                 <button onclick="switchTab('dashboard')" id="btn-dashboard" class="nav-btn active">Today</button>
                 <button onclick="switchTab('calendar')" id="btn-calendar" class="nav-btn">Calendar</button>
                 <button onclick="switchTab('tasks')" id="btn-tasks" class="nav-btn">Tasks</button>
-                <button onclick="switchTab('analytics')" id="btn-analytics" class="nav-btn">Stats</button>
                 <button onclick="switchTab('templates')" id="btn-templates" class="nav-btn">Setup</button>
             </nav>
         </div>
@@ -85,12 +84,12 @@
                 </div>
             </div>
 
-            <!-- 2. Today's Unified Checklists Panel (Quick Checks + Scheduled Packs + Template Blocks) -->
+            <!-- 2. Today's Unified Checklists Panel (Due Tasks + Quick Checks + Packs + Template Blocks) -->
             <div class="panel" id="todayChecklistPanel">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title" id="todayChecklistTitle">✅ Today's Checklists</h3>
-                        <p class="panel-sub" id="checklistTemplateSub">Template routines, scheduled packs, and on-the-go quick checks.</p>
+                        <p class="panel-sub" id="checklistTemplateSub">Due tasks, scheduled packs, guardrails, template routines, and quick checks.</p>
                     </div>
                     <div class="btn-row" style="align-items:center;">
                         <span class="counter-pill" id="checklistProgressCount">0 / 0 Done</span>
@@ -103,11 +102,27 @@
                     <div class="form-grid-2">
                         <div>
                             <label class="form-label" for="quickCheckTitle">Quick Check Title</label>
-                            <input type="text" id="quickCheckTitle" placeholder="e.g. Call technician / Buy groceries" class="form-input">
+                            <input type="text" id="quickCheckTitle" placeholder="e.g. Call technician / Avoid junk food" class="form-input">
                         </div>
                         <div>
                             <label class="form-label" for="quickCheckDesc">Note (Optional)</label>
                             <input type="text" id="quickCheckDesc" placeholder="Any quick reminder..." class="form-input">
+                        </div>
+                    </div>
+                    <div class="weight-polarity-row">
+                        <div>
+                            <label class="form-label" for="quickCheckKind">Rule Type</label>
+                            <select id="quickCheckKind" class="form-select">
+                                <option value="do">✅ Do (Earn by completing)</option>
+                                <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="quickCheckWeight">Weight</label>
+                            <div class="weight-input-wrap" title="Custom discipline weight (e.g. 1, 2, 5, 50)">
+                                <input type="number" id="quickCheckWeight" step="any" min="0.1" value="1">
+                                <span>x</span>
+                            </div>
                         </div>
                     </div>
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; flex-wrap:wrap;">
@@ -219,9 +234,35 @@
 
         </section>
 
-        <!-- ================= TAB 2: CALENDAR (FRONT & CENTER) ================= -->
+        <!-- ================= TAB 2: CALENDAR, TENURE, STATS & HISTORY ================= -->
         <section id="tab-calendar" class="tab-section hidden">
 
+            <!-- 1. Define Tenure Period (Above Calendar) -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">⏳ Define Tenure Period</h3>
+                        <p class="panel-sub">Master start and end boundaries for your hour bank, Calendar, and recurring Checklist Packs.</p>
+                    </div>
+                </div>
+                <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
+                    <div class="form-grid-2">
+                        <div>
+                            <label class="form-label" for="startDate">Start Date &amp; Time</label>
+                            <input type="datetime-local" id="startDate" required class="form-input">
+                        </div>
+                        <div>
+                            <label class="form-label" for="endDate">End Date &amp; Time</label>
+                            <input type="datetime-local" id="endDate" required class="form-input">
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn btn-primary">Save Tenure</button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- 2. Discipline Calendar & Day Mapper -->
             <div class="panel">
                 <div class="panel-header">
                     <div>
@@ -264,12 +305,20 @@
                         </div>
 
                         <!-- Drop an individual one-off check onto all selected dates -->
-                        <div class="cal-individual-check-row">
+                        <div class="cal-ind-check-grid">
                             <input type="text" id="calIndCheckTitle" placeholder="+ Add individual check to selected dates..." class="form-input">
                             <input type="text" id="calIndCheckDesc" placeholder="Optional note..." class="form-input">
+                            <select id="calIndCheckKind" class="form-select" aria-label="Rule Type">
+                                <option value="do">✅ Do</option>
+                                <option value="avoid">🛡️ Avoid</option>
+                            </select>
+                            <div class="weight-input-wrap" title="Custom discipline weight">
+                                <input type="number" id="calIndCheckWeight" step="any" min="0.1" value="1">
+                                <span>x</span>
+                            </div>
                             <label class="checkbox-label" for="calIndCheckDiscipline" style="font-size:0.8rem; white-space:nowrap;">
                                 <input type="checkbox" id="calIndCheckDiscipline" checked class="form-checkbox">
-                                <span>🎯 Discipline</span>
+                                <span>🎯 Score</span>
                             </label>
                             <button type="button" onclick="assignIndividualCheckToSelectedDates()" class="btn btn-success btn-sm">Add to Dates ✓</button>
                         </div>
@@ -277,7 +326,92 @@
                 </div>
 
                 <div id="calendarGridView" class="calendar-scroll-box">
-                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates in Setup first.</p>
+                    <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>
+                </div>
+            </div>
+
+            <!-- 3. Top 4 KPI Metric Blocks -->
+            <div class="metric-grid">
+                <div class="metric-card metric-sky">
+                    <div class="metric-top">
+                        <span class="metric-label">Total Tenure</span>
+                        <span class="metric-emoji">🏛️</span>
+                    </div>
+                    <div class="metric-value" id="statTotalHours">0 hrs</div>
+                    <div class="metric-sub" id="statTenureDates">Not set</div>
+                </div>
+
+                <div class="metric-card metric-emerald">
+                    <div class="metric-top">
+                        <span class="metric-label">Logged / Burned</span>
+                        <span class="metric-emoji">🔥</span>
+                    </div>
+                    <div class="metric-value" id="statBurnedHours">0 hrs</div>
+                    <div class="metric-sub" id="statBurnedPercent">0% of tenure</div>
+                </div>
+
+                <div class="metric-card metric-cyan">
+                    <div class="metric-top">
+                        <span class="metric-label">Available Balance</span>
+                        <span class="metric-emoji">⚡</span>
+                    </div>
+                    <div class="metric-value" id="statAvailableBalance">0 hrs</div>
+                    <div class="metric-sub">Remaining time</div>
+                </div>
+
+                <div class="metric-card metric-amber">
+                    <div class="metric-top">
+                        <span class="metric-label">Unassigned Reserve</span>
+                        <span class="metric-emoji">🛡️</span>
+                    </div>
+                    <div class="metric-value" id="statBufferHours">0 hrs</div>
+                    <div class="metric-sub">Buffer pool</div>
+                </div>
+            </div>
+
+            <!-- 4. Category Breakdown -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">📊 Category Breakdown</h3>
+                        <p class="panel-sub">Click any card to view subcategory distribution. Drag ⋮⋮ to reorder.</p>
+                    </div>
+                </div>
+                <div id="categoryBreakdownList" class="cards-grid-3">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+
+            <!-- 5. Logged History -->
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">📜 Logged History</h3>
+                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
+                    </div>
+                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
+                </div>
+
+                <div class="history-scroll-box">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Duration</th>
+                                <th>From ➔ To</th>
+                                <th>Task Title &amp; Description</th>
+                                <th class="text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logsTableBody">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+
+                    <!-- Mobile Card View -->
+                    <div id="logsMobileListBody" class="mobile-history-list">
+                        <!-- Populated dynamically -->
+                    </div>
                 </div>
             </div>
 
@@ -298,7 +432,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">📌 Action Tasks &amp; Deadlines</h3>
-                            <p class="panel-sub">Priorities with automatic urgency escalation — send any task straight to Today's Quick Checks.</p>
+                            <p class="panel-sub">Tasks due today or overdue auto-surface in Today's Checklists and count toward Discipline Score.</p>
                         </div>
                         <span class="counter-pill" id="pendingTaskQueueCount">0 Pending</span>
                     </div>
@@ -323,7 +457,7 @@
                             </div>
                         </div>
 
-                        <div class="form-grid-2">
+                        <div class="form-grid-3">
                             <div>
                                 <label class="form-label" for="queueTaskHorizon">Time Horizon</label>
                                 <select id="queueTaskHorizon" class="form-select">
@@ -336,6 +470,13 @@
                             <div>
                                 <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline (Optional)</label>
                                 <input type="datetime-local" id="queueTaskCustomDeadline" class="form-input">
+                            </div>
+                            <div>
+                                <label class="form-label" for="queueTaskWeight">Discipline Weight</label>
+                                <div class="weight-input-wrap" title="Custom discipline weight when due (default 1x)">
+                                    <input type="number" id="queueTaskWeight" step="any" min="0.1" value="1">
+                                    <span>x</span>
+                                </div>
                             </div>
                         </div>
 
@@ -382,7 +523,7 @@
                 </div>
             </div>
 
-            <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (LIST OF CHECKLISTS) -->
+            <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (WITH MIXED INTERVALS & WEIGHTED DO/AVOID) -->
             <div id="tasksSubtab-packs" class="stack-lg hidden">
 
                 <!-- 1. Create / Edit Checklist Pack -->
@@ -390,7 +531,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title" id="packFormTitle">📋 Create Checklist Pack</h3>
-                            <p class="panel-sub">Template-independent checklists scheduled by weekdays, alternate weeks, intervals, or specific dates.</p>
+                            <p class="panel-sub">Auto-runs from today until Tenure End. Pin packs to specific dates in <strong>Calendar ➔ ✅ Checklists</strong>. Individual items can override the pack interval.</p>
                         </div>
                     </div>
 
@@ -398,7 +539,7 @@
                         <div class="form-grid-2">
                             <div>
                                 <label class="form-label" for="packName">Pack / List Name</label>
-                                <input type="text" id="packName" placeholder="e.g. Wednesday Reset, Alternate Wed Clean" required class="form-input">
+                                <input type="text" id="packName" placeholder="e.g. Wednesday Reset, Daily Guardrails" required class="form-input">
                             </div>
                             <div>
                                 <label class="form-label" for="packColorHex">Accent Color</label>
@@ -411,13 +552,13 @@
 
                         <div class="form-grid-2">
                             <div>
-                                <label class="form-label" for="packScheduleType">Schedule Rule</label>
+                                <label class="form-label" for="packScheduleType">Default Pack Schedule</label>
                                 <select id="packScheduleType" onchange="handlePackScheduleTypeChange()" class="form-select">
                                     <option value="weekly">📆 Specific Weekdays / Alternate Weeks</option>
                                     <option value="daily">🔄 Every Day (Mon–Sun)</option>
                                     <option value="every_n_days">⏱️ Every N Days</option>
                                     <option value="monthly">🗓️ Specific Days of Month</option>
-                                    <option value="manual">📌 Specific Dates Only (Manual / Calendar)</option>
+                                    <option value="manual">📌 Calendar-Mapped Only (Pin on Calendar)</option>
                                 </select>
                             </div>
                             <div>
@@ -445,15 +586,19 @@
                             <div class="form-grid-2">
                                 <div>
                                     <label class="form-label" for="packIntervalWeeks">Repeat Cadence</label>
-                                    <select id="packIntervalWeeks" class="form-select">
+                                    <select id="packIntervalWeeks" onchange="handlePackIntervalWeeksChange()" class="form-select">
                                         <option value="1">Every week</option>
                                         <option value="2">Every 2 weeks (Alternate)</option>
                                         <option value="3">Every 3 weeks</option>
                                         <option value="4">Every 4 weeks</option>
                                     </select>
                                 </div>
-                                <div style="display:flex; align-items:flex-end;">
-                                    <p class="panel-sub" style="margin:0; font-size:0.78rem;">Alternate weeks anchor to the Start Date below so past discipline scores stay protected.</p>
+                                <div id="packStartWeekOffsetWrap" class="hidden">
+                                    <label class="form-label" for="packStartWeekOffset">First Active Week</label>
+                                    <select id="packStartWeekOffset" class="form-select">
+                                        <option value="0">Starts This Week</option>
+                                        <option value="1">Starts Next Week</option>
+                                    </select>
                                 </div>
                             </div>
                         </div>
@@ -470,33 +615,7 @@
                             <input type="text" id="packMonthDays" placeholder="e.g. 1, 15, 28" class="form-input">
                         </div>
 
-                        <!-- Start / End Date Anchor -->
-                        <div id="packDateBoundsRow" class="form-grid-2">
-                            <div>
-                                <label class="form-label" for="packStartDate">Start Date (Anchor — defaults to Today)</label>
-                                <input type="date" id="packStartDate" class="form-input">
-                            </div>
-                            <div>
-                                <label class="form-label" for="packEndDate">End Date (Optional)</label>
-                                <input type="date" id="packEndDate" class="form-input">
-                            </div>
-                        </div>
-
-                        <!-- Specific Pinned Dates (works standalone or as bonus dates) -->
-                        <div class="sub-panel stack-sm">
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">📌 Specific Pinned Dates (Also editable from Calendar ➔ ✅ Checklists)</span>
-                            </div>
-                            <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-                                <input type="date" id="packAddSpecificDateInput" class="form-input" style="max-width: 210px;">
-                                <button type="button" onclick="addSpecificDateToDraftPack()" class="btn btn-secondary btn-sm">+ Pin Date</button>
-                            </div>
-                            <div id="packSpecificDatesChips" class="date-chip-list">
-                                <!-- Populated dynamically -->
-                            </div>
-                        </div>
-
-                        <!-- Repeatable Checklist Items inside Pack -->
+                        <!-- Repeatable Checklist Items inside Pack (with optional Per-Item Schedule + Custom Weight & Do/Avoid) -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
                                 <span class="form-label" style="margin-bottom:0;">✅ Checklist Items in This Pack</span>
@@ -506,16 +625,94 @@
                             <div id="packItemEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
                                 <div>
                                     <label class="form-label" for="packItemTitle">Item Title</label>
-                                    <input type="text" id="packItemTitle" placeholder="e.g. Change bedsheets / Clean desk" class="form-input">
+                                    <input type="text" id="packItemTitle" placeholder="e.g. Change bedsheets / Avoid doomscrolling" class="form-input">
                                 </div>
                                 <div>
                                     <label class="form-label" for="packItemDesc">Description (Optional)</label>
                                     <textarea id="packItemDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
                                 </div>
+
+                                <div class="weight-polarity-row">
+                                    <div>
+                                        <label class="form-label" for="packItemKind">Rule Type</label>
+                                        <select id="packItemKind" class="form-select">
+                                            <option value="do">✅ Do (Check off to earn)</option>
+                                            <option value="avoid">🛡️ Avoid (Intact by default — tap if slipped)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="form-label" for="packItemWeight">Weight</label>
+                                        <div class="weight-input-wrap" title="Assign any custom multiplier (e.g. 1, 2, 5, 50)">
+                                            <input type="number" id="packItemWeight" step="any" min="0.1" value="1">
+                                            <span>x</span>
+                                        </div>
+                                    </div>
+                                </div>
+
                                 <label class="checkbox-label" for="packItemDisciplineToggle" style="font-size:0.82rem;">
                                     <input type="checkbox" id="packItemDisciplineToggle" checked class="form-checkbox">
                                     <span>🎯 Count in Discipline Score</span>
                                 </label>
+
+                                <!-- Optional Per-Item Schedule Override -->
+                                <label class="checkbox-label" for="packItemCustomScheduleToggle" style="font-size:0.82rem;">
+                                    <input type="checkbox" id="packItemCustomScheduleToggle" onchange="togglePackItemCustomSchedule(this.checked)" class="form-checkbox">
+                                    <span>📆 Custom schedule for this item (override pack interval)</span>
+                                </label>
+
+                                <div id="packItemScheduleOverrideBox" class="item-override-box hidden">
+                                    <div>
+                                        <label class="form-label" for="packItemScheduleType">Item Schedule Rule</label>
+                                        <select id="packItemScheduleType" onchange="handlePackItemScheduleTypeChange()" class="form-select">
+                                            <option value="weekly">📆 Specific Weekdays / Alternate Weeks</option>
+                                            <option value="daily">🔄 Every Day (Mon–Sun)</option>
+                                            <option value="every_n_days">⏱️ Every N Days</option>
+                                            <option value="monthly">🗓️ Specific Days of Month</option>
+                                            <option value="manual">📌 Only When Pack Is Pinned</option>
+                                        </select>
+                                    </div>
+
+                                    <div id="packItemWeeklyOptions" class="stack-sm">
+                                        <div class="weekday-picker-row" id="packItemWeekdayPicker">
+                                            <button type="button" class="weekday-pill" data-day="1" onclick="togglePackItemWeekday(1)">Mon</button>
+                                            <button type="button" class="weekday-pill" data-day="2" onclick="togglePackItemWeekday(2)">Tue</button>
+                                            <button type="button" class="weekday-pill" data-day="3" onclick="togglePackItemWeekday(3)">Wed</button>
+                                            <button type="button" class="weekday-pill" data-day="4" onclick="togglePackItemWeekday(4)">Thu</button>
+                                            <button type="button" class="weekday-pill" data-day="5" onclick="togglePackItemWeekday(5)">Fri</button>
+                                            <button type="button" class="weekday-pill" data-day="6" onclick="togglePackItemWeekday(6)">Sat</button>
+                                            <button type="button" class="weekday-pill" data-day="0" onclick="togglePackItemWeekday(0)">Sun</button>
+                                        </div>
+                                        <div class="form-grid-2">
+                                            <div>
+                                                <label class="form-label" for="packItemIntervalWeeks">Cadence</label>
+                                                <select id="packItemIntervalWeeks" onchange="handlePackItemIntervalWeeksChange()" class="form-select">
+                                                    <option value="1">Every week</option>
+                                                    <option value="2">Every 2 weeks (Alternate)</option>
+                                                    <option value="3">Every 3 weeks</option>
+                                                    <option value="4">Every 4 weeks</option>
+                                                </select>
+                                            </div>
+                                            <div id="packItemStartWeekOffsetWrap" class="hidden">
+                                                <label class="form-label" for="packItemStartWeekOffset">First Active Week</label>
+                                                <select id="packItemStartWeekOffset" class="form-select">
+                                                    <option value="0">Starts This Week</option>
+                                                    <option value="1">Starts Next Week</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div id="packItemEveryNDaysOptions" class="hidden">
+                                        <label class="form-label" for="packItemIntervalDays">Repeat Every (Days)</label>
+                                        <input type="number" id="packItemIntervalDays" min="1" max="365" value="2" class="form-input" style="max-width: 160px;">
+                                    </div>
+
+                                    <div id="packItemMonthlyOptions" class="hidden">
+                                        <label class="form-label" for="packItemMonthDays">Days of Month (1–31, comma-separated)</label>
+                                        <input type="text" id="packItemMonthDays" placeholder="e.g. 1, 15" class="form-input">
+                                    </div>
+                                </div>
+
                                 <div class="btn-row" style="justify-content:flex-end;">
                                     <button type="button" onclick="closePackItemEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
                                     <button type="button" id="savePackItemBtn" onclick="saveDraftPackItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
@@ -539,7 +736,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">Saved Checklist Packs</h3>
-                            <p class="panel-sub">Reusable lists automatically activate on matching days and feed into Today &amp; Discipline Score.</p>
+                            <p class="panel-sub">Automatically activate on matching days and can also be pinned to any date in <strong>Calendar ➔ ✅ Checklists</strong>.</p>
                         </div>
                         <span class="counter-pill" id="savedPacksCount">0 Packs</span>
                     </div>
@@ -556,97 +753,7 @@
 
         </section>
 
-        <!-- ================= TAB 4: STATS (HISTORY, KPIs & BREAKDOWN) ================= -->
-        <section id="tab-analytics" class="tab-section hidden">
-
-            <!-- 1. Logged History -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">📜 Logged History</h3>
-                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
-                    </div>
-                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
-                </div>
-
-                <div class="history-scroll-box">
-                    <table class="history-table">
-                        <thead>
-                            <tr>
-                                <th>Category</th>
-                                <th>Duration</th>
-                                <th>From ➔ To</th>
-                                <th>Task Title &amp; Description</th>
-                                <th class="text-right">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody id="logsTableBody">
-                            <!-- Populated dynamically -->
-                        </tbody>
-                    </table>
-
-                    <!-- Mobile Card View -->
-                    <div id="logsMobileListBody" class="mobile-history-list">
-                        <!-- Populated dynamically -->
-                    </div>
-                </div>
-            </div>
-
-            <!-- 2. Top 4 KPI Metric Blocks -->
-            <div class="metric-grid">
-                <div class="metric-card metric-sky">
-                    <div class="metric-top">
-                        <span class="metric-label">Total Tenure</span>
-                        <span class="metric-emoji">🏛️</span>
-                    </div>
-                    <div class="metric-value" id="statTotalHours">0 hrs</div>
-                    <div class="metric-sub" id="statTenureDates">Not set</div>
-                </div>
-
-                <div class="metric-card metric-emerald">
-                    <div class="metric-top">
-                        <span class="metric-label">Logged / Burned</span>
-                        <span class="metric-emoji">🔥</span>
-                    </div>
-                    <div class="metric-value" id="statBurnedHours">0 hrs</div>
-                    <div class="metric-sub" id="statBurnedPercent">0% of tenure</div>
-                </div>
-
-                <div class="metric-card metric-cyan">
-                    <div class="metric-top">
-                        <span class="metric-label">Available Balance</span>
-                        <span class="metric-emoji">⚡</span>
-                    </div>
-                    <div class="metric-value" id="statAvailableBalance">0 hrs</div>
-                    <div class="metric-sub">Remaining time</div>
-                </div>
-
-                <div class="metric-card metric-amber">
-                    <div class="metric-top">
-                        <span class="metric-label">Unassigned Reserve</span>
-                        <span class="metric-emoji">🛡️</span>
-                    </div>
-                    <div class="metric-value" id="statBufferHours">0 hrs</div>
-                    <div class="metric-sub">Buffer pool</div>
-                </div>
-            </div>
-
-            <!-- 3. Category Breakdown -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">📊 Category Breakdown</h3>
-                        <p class="panel-sub">Click any card to view subcategory distribution. Drag ⋮⋮ to reorder.</p>
-                    </div>
-                </div>
-                <div id="categoryBreakdownList" class="cards-grid-3">
-                    <!-- Populated dynamically -->
-                </div>
-            </div>
-
-        </section>
-
-        <!-- ================= TAB 5: SETUP (TEMPLATES, CATEGORIES & TENURE) ================= -->
+        <!-- ================= TAB 4: SETUP (TEMPLATES & CATEGORIES) ================= -->
         <section id="tab-templates" class="tab-section hidden">
 
             <!-- Top Row: Balanced 2-Column Schedule Builders -->
@@ -701,7 +808,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">2. Add Hourly Block To Template</h3>
-                            <p class="panel-sub">Assign time windows, unlimited category splits, and routine checklists.</p>
+                            <p class="panel-sub">Assign time windows, unlimited category splits, and weighted routine checklists.</p>
                         </div>
                     </div>
                     <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
@@ -799,11 +906,27 @@
                             <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
                                 <div>
                                     <label class="form-label" for="chkItemTitle">Checklist Title</label>
-                                    <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Pack laptop" class="form-input">
+                                    <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Avoid phone in bed" class="form-input">
                                 </div>
                                 <div>
                                     <label class="form-label" for="chkItemDesc">Description (Optional)</label>
                                     <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
+                                </div>
+                                <div class="weight-polarity-row">
+                                    <div>
+                                        <label class="form-label" for="chkItemKind">Rule Type</label>
+                                        <select id="chkItemKind" class="form-select">
+                                            <option value="do">✅ Do (Check off to earn)</option>
+                                            <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="form-label" for="chkItemWeight">Weight</label>
+                                        <div class="weight-input-wrap" title="Assign any custom multiplier (e.g. 1, 2, 5, 50)">
+                                            <input type="number" id="chkItemWeight" step="any" min="0.1" value="1">
+                                            <span>x</span>
+                                        </div>
+                                    </div>
                                 </div>
                                 <label class="checkbox-label" for="chkItemDisciplineToggle" style="font-size:0.82rem;">
                                     <input type="checkbox" id="chkItemDisciplineToggle" checked class="form-checkbox">
@@ -905,31 +1028,6 @@
                 <div id="categoryListContainer" class="cards-grid-3">
                     <!-- Populated dynamically -->
                 </div>
-            </div>
-
-            <!-- Define Tenure Period (moved from Analytics) -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">4. Define Tenure Period</h3>
-                        <p class="panel-sub">Set master start and end boundaries for your hour bank and Calendar.</p>
-                    </div>
-                </div>
-                <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
-                    <div class="form-grid-2">
-                        <div>
-                            <label class="form-label" for="startDate">Start Date &amp; Time</label>
-                            <input type="datetime-local" id="startDate" required class="form-input">
-                        </div>
-                        <div>
-                            <label class="form-label" for="endDate">End Date &amp; Time</label>
-                            <input type="datetime-local" id="endDate" required class="form-input">
-                        </div>
-                    </div>
-                    <div class="form-actions">
-                        <button type="submit" class="btn btn-primary">Save Tenure</button>
-                    </div>
-                </form>
             </div>
 
         </section>
@@ -1175,8 +1273,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=7"></script>
-    <script src="render.js?v=7"></script>
-    <script src="handlers.js?v=7"></script>
+    <script src="state.js?v=8"></script>
+    <script src="render.js?v=8"></script>
+    <script src="handlers.js?v=8"></script>
 </body>
 </html>

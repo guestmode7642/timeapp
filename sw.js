@@ -1,11 +1,11 @@
-const CACHE_NAME = 'time-ledger-pwa-v12';
+const CACHE_NAME = 'time-ledger-pwa-v13';
 const APP_SHELL = [
     '/',
     '/index.html',
-    '/styles.css?v=7',
-    '/state.js?v=7',
-    '/render.js?v=7',
-    '/handlers.js?v=7',
+    '/styles.css?v=8',
+    '/state.js?v=8',
+    '/render.js?v=8',
+    '/handlers.js?v=8',
     '/manifest.json?v=4'
 ];
 

@@ -1,10 +1,25 @@
 // ==========================================================================
-// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION
+// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V8)
 // ==========================================================================
 
-// --- Tab Navigation & Unified Mobile Back-Gesture / Escape History ---
-const TAB_ORDER = ['dashboard', 'calendar', 'tasks', 'analytics', 'templates'];
+// --- Tab Navigation, Refresh Persistence & Mobile Back-Gesture / Escape History ---
+const TAB_ORDER = ['dashboard', 'calendar', 'tasks', 'templates'];
 let activeTabId = 'dashboard';
+
+function normalizeTabId(rawTab) {
+    if (!rawTab) return '';
+    const base = String(rawTab).replace(/^#/, '').split('-')[0].trim();
+    if (base === 'analytics') return 'calendar'; // Legacy V7 hash compatibility
+    return TAB_ORDER.includes(base) ? base : '';
+}
+
+function resolveInitialTab() {
+    const fromHash = normalizeTabId(window.location.hash);
+    if (fromHash) return fromHash;
+    const fromStorage = normalizeTabId(localStorage.getItem('timeLedgerActiveTab'));
+    if (fromStorage) return fromStorage;
+    return 'dashboard';
+}
 
 function pushModalHistory(modalName) {
     if (!history.state || history.state.modal !== modalName) {
@@ -40,8 +55,8 @@ function closeTopModal(fromPopState = false) {
     return false;
 }
 
-function switchTab(tabId, pushHistory = true, slideDirection = null) {
-    if (!TAB_ORDER.includes(tabId)) tabId = 'dashboard';
+function switchTab(tabId, pushHistory = true, slideDirection = null, forceApply = false) {
+    tabId = normalizeTabId(tabId) || 'dashboard';
 
     const isChangingTab = (tabId !== activeTabId);
 
@@ -67,26 +82,30 @@ function switchTab(tabId, pushHistory = true, slideDirection = null) {
     }
     if (targetBtn) targetBtn.classList.add('active');
 
+    localStorage.setItem('timeLedgerActiveTab', tabId);
+
     if (pushHistory && isChangingTab) {
         history.pushState({ tab: tabId, modal: null }, '', `#${tabId}`);
     }
 
     activeTabId = tabId;
 
-    if (isChangingTab) {
+    if (isChangingTab && !forceApply) {
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
     if (tabId === 'calendar') {
         renderCalendarMatrix();
     } else if (tabId === 'tasks') {
-        renderTaskQueueList();
-        renderChecklistPacksList();
+        switchTasksSubtab(activeTasksSubtab || 'action', false);
     }
 }
 
-function switchTasksSubtab(subtab) {
+function switchTasksSubtab(subtab, savePref = true) {
     activeTasksSubtab = (subtab === 'packs') ? 'packs' : 'action';
+    if (savePref) {
+        localStorage.setItem('timeLedgerTasksSubtab', activeTasksSubtab);
+    }
     const actionBtn = document.getElementById('subbtn-action-tasks');
     const packsBtn = document.getElementById('subbtn-checklist-packs');
     const actionPanel = document.getElementById('tasksSubtab-action');
@@ -100,7 +119,6 @@ function switchTasksSubtab(subtab) {
     if (activeTasksSubtab === 'packs') {
         renderChecklistPacksList();
         renderPackDraftItems();
-        renderPackSpecificDatesChips();
     } else {
         renderTaskQueueList();
     }
@@ -108,7 +126,9 @@ function switchTasksSubtab(subtab) {
 
 window.addEventListener('popstate', (event) => {
     if (closeTopModal(true)) return;
-    const targetTab = (event.state && event.state.tab) ? event.state.tab : 'dashboard';
+    const targetTab = (event.state && event.state.tab)
+        ? normalizeTabId(event.state.tab) || 'dashboard'
+        : resolveInitialTab();
     switchTab(targetTab, false);
 });
 
@@ -148,14 +168,12 @@ document.addEventListener('keydown', (e) => {
             swipeStart = null;
             return;
         }
-        // Ignore if any modal is open
         if (document.querySelector('.modal-backdrop:not(.hidden)')) {
             swipeStart = null;
             return;
         }
 
         const touch = e.touches[0];
-        // Edge-safe zone: never interfere with OS left/right back gestures
         if (touch.clientX < EDGE_SAFE_PX || touch.clientX > window.innerWidth - EDGE_SAFE_PX) {
             swipeStart = null;
             return;
@@ -243,6 +261,7 @@ function setCalendarViewMode(mode) {
         calendarViewMode = 'discipline';
         selectedDatesSet.clear();
     }
+    localStorage.setItem('timeLedgerCalMode', calendarViewMode);
     renderCalendarMatrix();
 }
 
@@ -349,6 +368,140 @@ function editLogFromDayInspector(taskId) {
 }
 
 // ==========================================================================
+// GUARDRAIL SLIP PROMPT HELPER & AVOID RULE TOGGLERS
+// ==========================================================================
+
+function promptForAvoidSlipNote(itemTitle, weight) {
+    const wLabel = formatWeightBadge(weight);
+    const note = prompt(
+        `Record slip for "${itemTitle}" (${wLabel} weight)?\n\nOptional trigger note for future analysis (leave blank & click OK to record, or Cancel to keep Clean):`,
+        ''
+    );
+    return note; // null if cancelled, string (possibly empty) if confirmed
+}
+
+function toggleAdHocAvoidSlip(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const item = list.find(it => it.id === itemId);
+    if (!item) return;
+
+    if (item.slipped) {
+        item.slipped = false;
+        item.slipNote = '';
+        saveData();
+        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+    } else {
+        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+        if (note === null) return;
+        item.slipped = true;
+        item.slipNote = note.trim();
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+    }
+}
+
+function togglePackAvoidSlip(packId, itemId, dateStr) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !Array.isArray(pack.items)) return;
+    const item = pack.items.find(it => it.id === itemId);
+    if (!item) return;
+
+    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
+    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
+
+    if (item.slippedDates.includes(dateStr)) {
+        item.slippedDates = item.slippedDates.filter(d => d !== dateStr);
+        delete item.slipNotes[dateStr];
+        saveData();
+        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+    } else {
+        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+        if (note === null) return;
+        item.slippedDates.push(dateStr);
+        if (note.trim()) item.slipNotes[dateStr] = note.trim();
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+    }
+}
+
+function toggleBlockAvoidSlip(tplId, blockId, chkId, dateStr) {
+    const tpl = appData.templates.find(t => t.id === tplId);
+    if (!tpl || !tpl.blocks) return;
+    const block = tpl.blocks.find(b => b.id === blockId);
+    if (!block || !block.checklist) return;
+    const item = block.checklist.find(c => c.id === chkId);
+    if (!item) return;
+
+    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
+    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
+
+    if (item.slippedDates.includes(dateStr)) {
+        item.slippedDates = item.slippedDates.filter(d => d !== dateStr);
+        delete item.slipNotes[dateStr];
+        saveData();
+        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+    } else {
+        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+        if (note === null) return;
+        item.slippedDates.push(dateStr);
+        if (note.trim()) item.slipNotes[dateStr] = note.trim();
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+    }
+}
+
+// ==========================================================================
+// AUTO-SURFACED DUE / OVERDUE ACTION TASKS TWO-WAY SYNC
+// ==========================================================================
+
+function toggleActionTaskFromChecklist(taskId, dateStr) {
+    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+    if (!task) return;
+
+    if (!task.completed) {
+        if (editingQueueTaskId === taskId) cancelQueueTaskEdit();
+        const todayStr = getLocalDateKey();
+        const stamp = (!dateStr || dateStr === todayStr)
+            ? toLocalDatetimeString(new Date())
+            : `${dateStr}T12:00`;
+
+        task.completed = true;
+        task.completedAt = stamp;
+
+        const taskTitle = task.title || task.text;
+        const subId = task.subcategoryId || 'sub_general';
+        appData.tasks.push({
+            id: 'log_' + Date.now(),
+            sourceTaskId: task.id,
+            categoryId: task.categoryId,
+            subcategoryId: subId,
+            from: stamp,
+            to: stamp,
+            title: `[Completed Task] ${taskTitle}`,
+            note: task.description || '',
+            splits: [{ categoryId: task.categoryId, subcategoryId: subId, percentage: 100 }]
+        });
+        saveData();
+        showQuickToast(`✅ Completed "${taskTitle}"`);
+    } else {
+        task.completed = false;
+        task.completedAt = null;
+        // Remove the auto-generated point-in-time completion marker log
+        appData.tasks = (appData.tasks || []).filter(t => !(t.sourceTaskId === task.id && t.from === t.to));
+        saveData();
+        showQuickToast(`↩ Reopened "${task.title || task.text}"`);
+    }
+}
+
+function jumpToEditActionTask(taskId) {
+    switchTab('tasks');
+    switchTasksSubtab('action');
+    editQueueTask(taskId);
+}
+
+// ==========================================================================
 // ON-THE-GO QUICK CHECKS (TODAY TAB & DAY INSPECTOR MODAL)
 // ==========================================================================
 
@@ -364,6 +517,8 @@ function toggleQuickCheckForm() {
     editingAdHocState = null;
     document.getElementById('quickCheckTitle').value = '';
     document.getElementById('quickCheckDesc').value = '';
+    if (document.getElementById('quickCheckKind')) document.getElementById('quickCheckKind').value = 'do';
+    if (document.getElementById('quickCheckWeight')) document.getElementById('quickCheckWeight').value = '1';
     document.getElementById('quickCheckDisciplineToggle').checked = true;
     const saveBtn = box.querySelector('.btn-success');
     if (saveBtn) saveBtn.innerText = 'Add Quick Check ✓';
@@ -377,20 +532,28 @@ function closeQuickCheckForm() {
     editingAdHocState = null;
     const tEl = document.getElementById('quickCheckTitle');
     const dEl = document.getElementById('quickCheckDesc');
+    const kEl = document.getElementById('quickCheckKind');
+    const wEl = document.getElementById('quickCheckWeight');
     const cEl = document.getElementById('quickCheckDisciplineToggle');
     if (tEl) tEl.value = '';
     if (dEl) dEl.value = '';
+    if (kEl) kEl.value = 'do';
+    if (wEl) wEl.value = '1';
     if (cEl) cEl.checked = true;
 }
 
 function saveQuickCheckItem() {
     const titleEl = document.getElementById('quickCheckTitle');
     const descEl = document.getElementById('quickCheckDesc');
+    const kindEl = document.getElementById('quickCheckKind');
+    const weightEl = document.getElementById('quickCheckWeight');
     const discEl = document.getElementById('quickCheckDisciplineToggle');
     if (!titleEl) return;
 
     const title = titleEl.value.trim();
     const description = descEl ? descEl.value.trim() : '';
+    const kind = (kindEl && kindEl.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightEl ? weightEl.value : 1);
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
@@ -406,6 +569,8 @@ function saveQuickCheckItem() {
         if (target) {
             target.title = title;
             target.description = description;
+            target.kind = kind;
+            target.weight = weight;
             target.countInDiscipline = countInDiscipline;
         }
         closeQuickCheckForm();
@@ -420,7 +585,11 @@ function saveQuickCheckItem() {
             id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
+            kind,
+            weight,
             done: false,
+            slipped: false,
+            slipNote: '',
             countInDiscipline
         });
         closeQuickCheckForm();
@@ -440,6 +609,8 @@ function editAdHocChecklistItem(dateStr, itemId) {
     if (!box) return;
     document.getElementById('quickCheckTitle').value = item.title || '';
     document.getElementById('quickCheckDesc').value = item.description || '';
+    if (document.getElementById('quickCheckKind')) document.getElementById('quickCheckKind').value = getItemKind(item);
+    if (document.getElementById('quickCheckWeight')) document.getElementById('quickCheckWeight').value = String(getItemWeight(item));
     document.getElementById('quickCheckDisciplineToggle').checked = (item.countInDiscipline !== false);
     const saveBtn = box.querySelector('.btn-success');
     if (saveBtn) saveBtn.innerText = 'Update Quick Check ✓';
@@ -493,11 +664,15 @@ function toggleInspectorQuickCheckForm(forceShow = null) {
 function saveInspectorQuickCheckItem(dateStr) {
     const titleEl = document.getElementById('inspectorQuickCheckTitle');
     const descEl = document.getElementById('inspectorQuickCheckDesc');
+    const kindEl = document.getElementById('inspectorQuickCheckKind');
+    const weightEl = document.getElementById('inspectorQuickCheckWeight');
     const discEl = document.getElementById('inspectorQuickCheckDiscipline');
     if (!titleEl) return;
 
     const title = titleEl.value.trim();
     const description = descEl ? descEl.value.trim() : '';
+    const kind = (kindEl && kindEl.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightEl ? weightEl.value : 1);
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
@@ -513,7 +688,11 @@ function saveInspectorQuickCheckItem(dateStr) {
         id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
         title,
         description,
+        kind,
+        weight,
         done: false,
+        slipped: false,
+        slipNote: '',
         countInDiscipline
     });
     saveData();
@@ -521,14 +700,14 @@ function saveInspectorQuickCheckItem(dateStr) {
 }
 
 // ==========================================================================
-// INDEPENDENT CHECKLIST PACKS BUILDER & EXECUTION HANDLERS
+// INDEPENDENT CHECKLIST PACKS BUILDER (WITH PER-ITEM MIXED SCHEDULES & WEIGHTS)
 // ==========================================================================
 
 let editingPackId = null;
-let currentPackWeekdays = [3]; // Default Wed; user can toggle any Mon–Sun pills
-let currentPackDraftSpecificDates = [];
+let currentPackWeekdays = [new Date().getDay()];
 let currentPackDraftItems = [];
 let editingDraftPackItemId = null;
+let currentPackItemWeekdays = [new Date().getDay()];
 
 function syncPackColorText(val) {
     const hexEl = document.getElementById('packColorHex');
@@ -559,6 +738,12 @@ function togglePackWeekday(dayNum) {
     renderPackWeekdayPills();
 }
 
+function handlePackIntervalWeeksChange() {
+    const iv = parseInt(document.getElementById('packIntervalWeeks')?.value, 10) || 1;
+    const wrap = document.getElementById('packStartWeekOffsetWrap');
+    if (wrap) wrap.classList.toggle('hidden', iv <= 1);
+}
+
 function handlePackScheduleTypeChange() {
     const typeEl = document.getElementById('packScheduleType');
     if (!typeEl) return;
@@ -567,35 +752,69 @@ function handlePackScheduleTypeChange() {
     const weeklyBox = document.getElementById('packWeeklyOptions');
     const everyNBox = document.getElementById('packEveryNDaysOptions');
     const monthlyBox = document.getElementById('packMonthlyOptions');
-    const boundsRow = document.getElementById('packDateBoundsRow');
 
     if (weeklyBox) weeklyBox.classList.toggle('hidden', type !== 'weekly');
     if (everyNBox) everyNBox.classList.toggle('hidden', type !== 'every_n_days');
     if (monthlyBox) monthlyBox.classList.toggle('hidden', type !== 'monthly');
-    if (boundsRow) boundsRow.classList.toggle('hidden', type === 'manual');
+    handlePackIntervalWeeksChange();
 }
 
-function addSpecificDateToDraftPack() {
-    const inp = document.getElementById('packAddSpecificDateInput');
-    if (!inp || !inp.value) return;
-    const dateStr = inp.value;
-    if (!currentPackDraftSpecificDates.includes(dateStr)) {
-        currentPackDraftSpecificDates.push(dateStr);
+// --- Per-Item Schedule Override Controls inside Pack Item Builder ---
+function renderPackItemWeekdayPills() {
+    document.querySelectorAll('#packItemWeekdayPicker .weekday-pill').forEach(btn => {
+        const dayNum = Number(btn.dataset.day);
+        btn.classList.toggle('active', currentPackItemWeekdays.includes(dayNum));
+    });
+}
+
+function togglePackItemWeekday(dayNum) {
+    const d = Number(dayNum);
+    if (currentPackItemWeekdays.includes(d)) {
+        currentPackItemWeekdays = currentPackItemWeekdays.filter(x => x !== d);
+    } else {
+        currentPackItemWeekdays.push(d);
     }
-    inp.value = '';
-    renderPackSpecificDatesChips();
+    renderPackItemWeekdayPills();
 }
 
-function removeSpecificDateFromDraftPack(dateStr) {
-    currentPackDraftSpecificDates = currentPackDraftSpecificDates.filter(d => d !== dateStr);
-    renderPackSpecificDatesChips();
+function handlePackItemIntervalWeeksChange() {
+    const iv = parseInt(document.getElementById('packItemIntervalWeeks')?.value, 10) || 1;
+    const wrap = document.getElementById('packItemStartWeekOffsetWrap');
+    if (wrap) wrap.classList.toggle('hidden', iv <= 1);
+}
+
+function handlePackItemScheduleTypeChange() {
+    const typeEl = document.getElementById('packItemScheduleType');
+    if (!typeEl) return;
+    const type = typeEl.value;
+
+    const weeklyBox = document.getElementById('packItemWeeklyOptions');
+    const everyNBox = document.getElementById('packItemEveryNDaysOptions');
+    const monthlyBox = document.getElementById('packItemMonthlyOptions');
+
+    if (weeklyBox) weeklyBox.classList.toggle('hidden', type !== 'weekly');
+    if (everyNBox) everyNBox.classList.toggle('hidden', type !== 'every_n_days');
+    if (monthlyBox) monthlyBox.classList.toggle('hidden', type !== 'monthly');
+    handlePackItemIntervalWeeksChange();
+}
+
+function togglePackItemCustomSchedule(enabled) {
+    const box = document.getElementById('packItemScheduleOverrideBox');
+    if (box) box.classList.toggle('hidden', !enabled);
+    if (enabled) {
+        renderPackItemWeekdayPills();
+        handlePackItemScheduleTypeChange();
+    }
 }
 
 function openPackItemEntryBox(editItemId = null) {
     const box = document.getElementById('packItemEntryBox');
     const titleInp = document.getElementById('packItemTitle');
     const descInp = document.getElementById('packItemDesc');
+    const kindSel = document.getElementById('packItemKind');
+    const weightInp = document.getElementById('packItemWeight');
     const discToggle = document.getElementById('packItemDisciplineToggle');
+    const customSchToggle = document.getElementById('packItemCustomScheduleToggle');
     const saveBtn = document.getElementById('savePackItemBtn');
     if (!box || !titleInp) return;
 
@@ -606,14 +825,58 @@ function openPackItemEntryBox(editItemId = null) {
             editingDraftPackItemId = editItemId;
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
+            if (kindSel) kindSel.value = getItemKind(item);
+            if (weightInp) weightInp.value = String(getItemWeight(item));
             if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
+
+            const hasCustom = Boolean(item.schedule && item.schedule.type);
+            if (customSchToggle) customSchToggle.checked = hasCustom;
+
+            if (hasCustom) {
+                const isch = item.schedule;
+                if (document.getElementById('packItemScheduleType')) {
+                    document.getElementById('packItemScheduleType').value = isch.type || 'weekly';
+                }
+                currentPackItemWeekdays = Array.isArray(isch.weekdays) ? isch.weekdays.map(Number) : [new Date().getDay()];
+                if (document.getElementById('packItemIntervalWeeks')) {
+                    document.getElementById('packItemIntervalWeeks').value = String(isch.intervalWeeks || 1);
+                }
+                if (document.getElementById('packItemStartWeekOffset')) {
+                    document.getElementById('packItemStartWeekOffset').value = String(isch.startWeekOffset || 0);
+                }
+                if (document.getElementById('packItemIntervalDays')) {
+                    document.getElementById('packItemIntervalDays').value = String(isch.intervalDays || 2);
+                }
+                if (document.getElementById('packItemMonthDays')) {
+                    document.getElementById('packItemMonthDays').value = Array.isArray(isch.monthDays) ? isch.monthDays.join(', ') : '';
+                }
+            } else {
+                currentPackItemWeekdays = [new Date().getDay()];
+                if (document.getElementById('packItemScheduleType')) document.getElementById('packItemScheduleType').value = 'weekly';
+                if (document.getElementById('packItemIntervalWeeks')) document.getElementById('packItemIntervalWeeks').value = '2';
+                if (document.getElementById('packItemStartWeekOffset')) document.getElementById('packItemStartWeekOffset').value = '0';
+                if (document.getElementById('packItemIntervalDays')) document.getElementById('packItemIntervalDays').value = '2';
+                if (document.getElementById('packItemMonthDays')) document.getElementById('packItemMonthDays').value = '';
+            }
+
+            togglePackItemCustomSchedule(hasCustom);
             if (saveBtn) saveBtn.innerText = 'Update Entry ✓';
         }
     } else {
         editingDraftPackItemId = null;
         titleInp.value = '';
         descInp.value = '';
+        if (kindSel) kindSel.value = 'do';
+        if (weightInp) weightInp.value = '1';
         if (discToggle) discToggle.checked = true;
+        if (customSchToggle) customSchToggle.checked = false;
+        currentPackItemWeekdays = [new Date().getDay()];
+        if (document.getElementById('packItemScheduleType')) document.getElementById('packItemScheduleType').value = 'weekly';
+        if (document.getElementById('packItemIntervalWeeks')) document.getElementById('packItemIntervalWeeks').value = '2';
+        if (document.getElementById('packItemStartWeekOffset')) document.getElementById('packItemStartWeekOffset').value = '0';
+        if (document.getElementById('packItemIntervalDays')) document.getElementById('packItemIntervalDays').value = '2';
+        if (document.getElementById('packItemMonthDays')) document.getElementById('packItemMonthDays').value = '';
+        togglePackItemCustomSchedule(false);
         if (saveBtn) saveBtn.innerText = 'Add Entry ✓';
     }
     titleInp.focus();
@@ -625,20 +888,32 @@ function closePackItemEntryBox() {
     editingDraftPackItemId = null;
     const tEl = document.getElementById('packItemTitle');
     const dEl = document.getElementById('packItemDesc');
+    const kEl = document.getElementById('packItemKind');
+    const wEl = document.getElementById('packItemWeight');
     const cEl = document.getElementById('packItemDisciplineToggle');
+    const sEl = document.getElementById('packItemCustomScheduleToggle');
     if (tEl) tEl.value = '';
     if (dEl) dEl.value = '';
+    if (kEl) kEl.value = 'do';
+    if (wEl) wEl.value = '1';
     if (cEl) cEl.checked = true;
+    if (sEl) sEl.checked = false;
+    togglePackItemCustomSchedule(false);
 }
 
 function saveDraftPackItem() {
     const titleInp = document.getElementById('packItemTitle');
     const descInp = document.getElementById('packItemDesc');
+    const kindSel = document.getElementById('packItemKind');
+    const weightInp = document.getElementById('packItemWeight');
     const discToggle = document.getElementById('packItemDisciplineToggle');
+    const customSchToggle = document.getElementById('packItemCustomScheduleToggle');
     if (!titleInp) return;
 
     const title = titleInp.value.trim();
     const description = descInp ? descInp.value.trim() : '';
+    const kind = (kindSel && kindSel.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightInp ? weightInp.value : 1);
     const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
@@ -646,20 +921,67 @@ function saveDraftPackItem() {
         return;
     }
 
-    if (editingDraftPackItemId) {
-        const existing = currentPackDraftItems.find(it => it.id === editingDraftPackItemId);
-        if (existing) {
-            existing.title = title;
-            existing.description = description;
-            existing.countInDiscipline = countInDiscipline;
+    const existing = editingDraftPackItemId
+        ? currentPackDraftItems.find(it => it.id === editingDraftPackItemId)
+        : null;
+
+    let itemSchedule = null;
+    if (customSchToggle && customSchToggle.checked) {
+        const sType = document.getElementById('packItemScheduleType')?.value || 'weekly';
+        let monthDays = [];
+        if (sType === 'weekly' && currentPackItemWeekdays.length === 0) {
+            alert('Please select at least one weekday for this item\'s custom schedule.');
+            return;
         }
+        if (sType === 'monthly') {
+            const raw = (document.getElementById('packItemMonthDays')?.value || '').trim();
+            monthDays = Array.from(new Set(
+                raw.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n >= 1 && n <= 31)
+            )).sort((a, b) => a - b);
+            if (monthDays.length === 0) {
+                alert('Please enter valid days of the month (1–31) for this item\'s custom schedule.');
+                return;
+            }
+        }
+        const ivWeeks = Math.max(1, parseInt(document.getElementById('packItemIntervalWeeks')?.value, 10) || 1);
+        const startWeekOffset = ivWeeks > 1
+            ? (parseInt(document.getElementById('packItemStartWeekOffset')?.value, 10) || 0)
+            : 0;
+        const preservedStart = (existing && existing.schedule && existing.schedule.startDate)
+            ? existing.schedule.startDate
+            : getLocalDateKey();
+
+        itemSchedule = {
+            type: sType,
+            weekdays: [...currentPackItemWeekdays],
+            intervalWeeks: ivWeeks,
+            startWeekOffset,
+            intervalDays: Math.max(1, parseInt(document.getElementById('packItemIntervalDays')?.value, 10) || 2),
+            monthDays,
+            startDate: sType === 'manual' ? '' : preservedStart
+        };
+    }
+
+    if (existing) {
+        existing.title = title;
+        existing.description = description;
+        existing.kind = kind;
+        existing.weight = weight;
+        existing.countInDiscipline = countInDiscipline;
+        existing.schedule = itemSchedule;
     } else {
         currentPackDraftItems.push({
             id: 'pi_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
+            kind,
+            weight,
             countInDiscipline,
-            completedDates: []
+            schedule: itemSchedule,
+            createdAt: getLocalDateKey(),
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {}
         });
     }
 
@@ -684,7 +1006,6 @@ function deleteDraftPackItem(itemId) {
 function resetChecklistPackForm() {
     editingPackId = null;
     currentPackWeekdays = [new Date().getDay()];
-    currentPackDraftSpecificDates = [];
     currentPackDraftItems = [];
     closePackItemEntryBox();
 
@@ -699,13 +1020,10 @@ function resetChecklistPackForm() {
     if (typeEl) typeEl.value = 'weekly';
     const ivWeeksEl = document.getElementById('packIntervalWeeks');
     if (ivWeeksEl) ivWeeksEl.value = '1';
+    const offsetEl = document.getElementById('packStartWeekOffset');
+    if (offsetEl) offsetEl.value = '0';
     const ivDaysEl = document.getElementById('packIntervalDays');
     if (ivDaysEl) ivDaysEl.value = '2';
-
-    const startEl = document.getElementById('packStartDate');
-    if (startEl) startEl.value = getLocalDateKey();
-    const endEl = document.getElementById('packEndDate');
-    if (endEl) endEl.value = '';
 
     const formTitle = document.getElementById('packFormTitle');
     if (formTitle) formTitle.innerText = '📋 Create Checklist Pack';
@@ -716,7 +1034,6 @@ function resetChecklistPackForm() {
 
     handlePackScheduleTypeChange();
     renderPackWeekdayPills();
-    renderPackSpecificDatesChips();
     renderPackDraftItems();
 }
 
@@ -730,8 +1047,6 @@ function handleChecklistPackSubmit(e) {
     const color = document.getElementById('packColorHex').value.trim();
     const type = document.getElementById('packScheduleType').value;
     const categoryId = document.getElementById('packCategorySelect') ? document.getElementById('packCategorySelect').value : '';
-    const startDate = document.getElementById('packStartDate') ? document.getElementById('packStartDate').value : getLocalDateKey();
-    const endDate = document.getElementById('packEndDate') ? document.getElementById('packEndDate').value : '';
 
     if (!name) return;
     if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
@@ -750,8 +1065,16 @@ function handleChecklistPackSubmit(e) {
         return;
     }
 
-    if (type === 'weekly' && currentPackWeekdays.length === 0 && currentPackDraftSpecificDates.length === 0) {
-        alert('Please select at least one weekday (Mon–Sun) or pin specific dates.');
+    const existingPack = editingPackId ? appData.checklistPacks.find(p => p.id === editingPackId) : null;
+    const existingSpecificDates = (existingPack && existingPack.schedule && Array.isArray(existingPack.schedule.specificDates))
+        ? [...existingPack.schedule.specificDates]
+        : [];
+    const existingExcluded = (existingPack && existingPack.schedule && Array.isArray(existingPack.schedule.excludedDates))
+        ? [...existingPack.schedule.excludedDates]
+        : [];
+
+    if (type === 'weekly' && currentPackWeekdays.length === 0 && existingSpecificDates.length === 0) {
+        alert('Please select at least one weekday (Mon–Sun), or switch the pack rule to Calendar-Mapped Only.');
         return;
     }
 
@@ -762,40 +1085,46 @@ function handleChecklistPackSubmit(e) {
             .map(s => parseInt(s.trim(), 10))
             .filter(n => !isNaN(n) && n >= 1 && n <= 31);
         monthDays = Array.from(new Set(monthDays)).sort((a, b) => a - b);
-        if (monthDays.length === 0 && currentPackDraftSpecificDates.length === 0) {
+        if (monthDays.length === 0 && existingSpecificDates.length === 0) {
             alert('Please enter at least one valid day of the month (1–31), e.g. 1, 15.');
             return;
         }
     }
 
-    if (endDate && startDate && endDate < startDate) {
-        alert('End Date cannot be earlier than Start Date.');
-        return;
-    }
-
     ensureChecklistCollections(appData);
 
-    const existingPack = editingPackId ? appData.checklistPacks.find(p => p.id === editingPackId) : null;
-    const existingExcluded = (existingPack && existingPack.schedule && Array.isArray(existingPack.schedule.excludedDates))
-        ? [...existingPack.schedule.excludedDates]
-        : [];
+    const ivWeeks = Math.max(1, parseInt(document.getElementById('packIntervalWeeks')?.value, 10) || 1);
+    const startWeekOffset = ivWeeks > 1
+        ? (parseInt(document.getElementById('packStartWeekOffset')?.value, 10) || 0)
+        : 0;
+
+    // Auto-anchor Start Date to Today on creation (or preserve original startDate on edit)
+    const preservedStartDate = (existingPack && existingPack.schedule && existingPack.schedule.startDate)
+        ? existingPack.schedule.startDate
+        : getLocalDateKey();
 
     const schedule = {
         type,
         weekdays: [...currentPackWeekdays],
-        intervalWeeks: Math.max(1, parseInt(document.getElementById('packIntervalWeeks')?.value, 10) || 1),
+        intervalWeeks: ivWeeks,
+        startWeekOffset,
         intervalDays: Math.max(1, parseInt(document.getElementById('packIntervalDays')?.value, 10) || 2),
         monthDays,
-        startDate: type === 'manual' ? '' : (startDate || getLocalDateKey()),
-        endDate: type === 'manual' ? '' : (endDate || ''),
-        specificDates: Array.from(new Set(currentPackDraftSpecificDates)).sort(),
+        startDate: type === 'manual' ? '' : preservedStartDate,
+        specificDates: existingSpecificDates,
         excludedDates: existingExcluded
     };
 
     const itemsToSave = currentPackDraftItems.map(it => ({
         ...it,
+        kind: getItemKind(it),
+        weight: getItemWeight(it),
         countInDiscipline: it.countInDiscipline !== false,
-        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : []
+        schedule: (it.schedule && it.schedule.type) ? { ...it.schedule } : null,
+        createdAt: it.createdAt || getLocalDateKey(),
+        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : [],
+        slippedDates: Array.isArray(it.slippedDates) ? [...it.slippedDates] : [],
+        slipNotes: (it.slipNotes && typeof it.slipNotes === 'object') ? { ...it.slipNotes } : {}
     }));
 
     if (existingPack) {
@@ -840,21 +1169,22 @@ function editChecklistPack(packId, focusItemId = null) {
     currentPackWeekdays = Array.isArray(sch.weekdays) ? sch.weekdays.map(Number) : [];
     const ivWeeksEl = document.getElementById('packIntervalWeeks');
     if (ivWeeksEl) ivWeeksEl.value = String(sch.intervalWeeks || 1);
+    const offsetEl = document.getElementById('packStartWeekOffset');
+    if (offsetEl) offsetEl.value = String(sch.startWeekOffset || 0);
     const ivDaysEl = document.getElementById('packIntervalDays');
     if (ivDaysEl) ivDaysEl.value = String(sch.intervalDays || 2);
     const monthDaysEl = document.getElementById('packMonthDays');
     if (monthDaysEl) monthDaysEl.value = Array.isArray(sch.monthDays) ? sch.monthDays.join(', ') : '';
 
-    const startEl = document.getElementById('packStartDate');
-    if (startEl) startEl.value = sch.startDate || getLocalDateKey();
-    const endEl = document.getElementById('packEndDate');
-    if (endEl) endEl.value = sch.endDate || '';
-
-    currentPackDraftSpecificDates = Array.isArray(sch.specificDates) ? [...sch.specificDates] : [];
     currentPackDraftItems = (pack.items || []).map(it => ({
         ...it,
+        kind: getItemKind(it),
+        weight: getItemWeight(it),
         countInDiscipline: it.countInDiscipline !== false,
-        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : []
+        schedule: (it.schedule && it.schedule.type) ? { ...it.schedule } : null,
+        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : [],
+        slippedDates: Array.isArray(it.slippedDates) ? [...it.slippedDates] : [],
+        slipNotes: (it.slipNotes && typeof it.slipNotes === 'object') ? { ...it.slipNotes } : {}
     }));
 
     const formTitle = document.getElementById('packFormTitle');
@@ -866,7 +1196,6 @@ function editChecklistPack(packId, focusItemId = null) {
 
     handlePackScheduleTypeChange();
     renderPackWeekdayPills();
-    renderPackSpecificDatesChips();
     closePackItemEntryBox();
     renderPackDraftItems();
 
@@ -886,6 +1215,7 @@ function duplicateChecklistPack(packId) {
     if (!pack) return;
 
     const sch = pack.schedule || {};
+    const todayKey = getLocalDateKey();
     const cloned = {
         id: 'pack_' + Date.now(),
         name: `${pack.name} (Copy)`,
@@ -897,13 +1227,21 @@ function duplicateChecklistPack(packId) {
             monthDays: Array.isArray(sch.monthDays) ? [...sch.monthDays] : [],
             specificDates: [],
             excludedDates: [],
-            startDate: sch.type === 'manual' ? '' : getLocalDateKey()
+            startDate: sch.type === 'manual' ? '' : todayKey
         },
         items: (pack.items || []).map((it, idx) => ({
             ...it,
             id: `pi_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
+            kind: getItemKind(it),
+            weight: getItemWeight(it),
             countInDiscipline: it.countInDiscipline !== false,
-            completedDates: []
+            schedule: (it.schedule && it.schedule.type)
+                ? { ...it.schedule, startDate: it.schedule.type === 'manual' ? '' : todayKey }
+                : null,
+            createdAt: todayKey,
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {}
         }))
     };
 
@@ -1011,7 +1349,6 @@ function pinPackToSelectedDates(packId, action = 'pin') {
             if (!pack.schedule.specificDates.includes(dateKey)) {
                 pack.schedule.specificDates.push(dateKey);
             }
-            // If previously skipped on that date, unskip it
             pack.schedule.excludedDates = pack.schedule.excludedDates.filter(d => d !== dateKey);
         } else {
             pack.schedule.specificDates = pack.schedule.specificDates.filter(d => d !== dateKey);
@@ -1054,11 +1391,15 @@ function assignIndividualCheckToSelectedDates() {
     }
     const titleEl = document.getElementById('calIndCheckTitle');
     const descEl = document.getElementById('calIndCheckDesc');
+    const kindEl = document.getElementById('calIndCheckKind');
+    const weightEl = document.getElementById('calIndCheckWeight');
     const discEl = document.getElementById('calIndCheckDiscipline');
     if (!titleEl) return;
 
     const title = titleEl.value.trim();
     const description = descEl ? descEl.value.trim() : '';
+    const kind = (kindEl && kindEl.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightEl ? weightEl.value : 1);
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
@@ -1080,20 +1421,26 @@ function assignIndividualCheckToSelectedDates() {
             id: `adhoc_${nowTs}_${idx++}_${Math.random().toString(36).substring(2, 5)}`,
             title,
             description,
+            kind,
+            weight,
             done: false,
+            slipped: false,
+            slipNote: '',
             countInDiscipline
         });
     });
 
     titleEl.value = '';
     if (descEl) descEl.value = '';
+    if (kindEl) kindEl.value = 'do';
+    if (weightEl) weightEl.value = '1';
     selectedDatesSet.clear();
     saveData();
     renderCalendarMatrix();
     showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
 }
 
-// --- Action Task -> Today's Quick Check Bridge ---
+// --- Action Task -> Today's Quick Check Bridge (for pulling future tasks early) ---
 function sendQueueTaskToTodayCheck(taskId) {
     const task = (appData.tasksQueue || []).find(t => t.id === taskId);
     if (!task) return;
@@ -1117,7 +1464,11 @@ function sendQueueTaskToTodayCheck(taskId) {
         id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
         title,
         description: task.description || '',
+        kind: 'do',
+        weight: getItemWeight(task),
         done: false,
+        slipped: false,
+        slipNote: '',
         countInDiscipline: true,
         sourceTaskId: task.id
     });
@@ -1155,7 +1506,7 @@ function setLogFormEditMode(isEditing) {
     }
 }
 
-// --- Edit Existing Logged Task (e.g., to Assign Remaining Unallocated Hours) ---
+// --- Edit Existing Logged Task ---
 function editLoggedTask(taskId, scheduleContext = null) {
     const task = appData.tasks.find(t => t.id === taskId);
     if (!task || task.from === task.to) return;
@@ -1716,6 +2067,8 @@ function cancelQueueTaskEdit() {
     document.getElementById('queueTaskTitle').value = '';
     document.getElementById('queueTaskText').value = '';
     document.getElementById('queueTaskCustomDeadline').value = '';
+    const wEl = document.getElementById('queueTaskWeight');
+    if (wEl) wEl.value = '1';
     handleQueueCategoryChange();
     setFormEditMode('taskQueueForm', false, 'Update Task ✓', '+ Add Action Task');
 }
@@ -1728,12 +2081,14 @@ function handleTaskQueueSubmit(e) {
     const subSelect = document.getElementById('queueTaskSubcategory');
     const horizonSelect = document.getElementById('queueTaskHorizon');
     const customDeadlineInput = document.getElementById('queueTaskCustomDeadline');
+    const weightInput = document.getElementById('queueTaskWeight');
 
     const title = titleInput.value.trim();
     const description = textInput.value.trim();
     if (!title) return;
 
     const subcategoryId = subSelect ? subSelect.value : 'sub_general';
+    const weight = normalizeWeight(weightInput ? weightInput.value : 1);
 
     if (!appData.tasksQueue) appData.tasksQueue = [];
 
@@ -1754,6 +2109,8 @@ function handleTaskQueueSubmit(e) {
             task.categoryId = catSelect.value;
             task.subcategoryId = subcategoryId;
             task.deadline = deadlineIso;
+            task.weight = weight;
+            task.countInDiscipline = true;
         }
         cancelQueueTaskEdit();
     } else {
@@ -1765,6 +2122,8 @@ function handleTaskQueueSubmit(e) {
             categoryId: catSelect.value,
             subcategoryId: subcategoryId,
             deadline: deadlineIso,
+            weight: weight,
+            countInDiscipline: true,
             createdAt: new Date().toISOString(),
             completed: false,
             completedAt: null
@@ -1772,6 +2131,7 @@ function handleTaskQueueSubmit(e) {
         titleInput.value = '';
         textInput.value = '';
         customDeadlineInput.value = '';
+        if (weightInput) weightInput.value = '1';
         handleQueueCategoryChange();
     }
 
@@ -1793,6 +2153,8 @@ function editQueueTask(id) {
     );
     document.getElementById('queueTaskHorizon').value = getEffectiveHorizon(task.deadline);
     document.getElementById('queueTaskCustomDeadline').value = toLocalDatetimeString(task.deadline);
+    const weightInput = document.getElementById('queueTaskWeight');
+    if (weightInput) weightInput.value = String(getItemWeight(task));
 
     setFormEditMode('taskQueueForm', true, 'Update Task ✓', '+ Add Action Task', cancelQueueTaskEdit);
     document.getElementById('taskQueueForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2016,6 +2378,8 @@ function revertActionTaskLog(id) {
             categoryId: fallbackCatId,
             subcategoryId: fallbackSubId,
             deadline: calculateDeadlineDate('day'),
+            weight: 1,
+            countInDiscipline: true,
             createdAt: new Date().toISOString(),
             completed: false,
             completedAt: null
@@ -2109,6 +2473,7 @@ function duplicateTemplate(id) {
     const tpl = appData.templates.find(t => t.id === id);
     if (!tpl) return;
 
+    const todayKey = getLocalDateKey();
     const clonedBlocks = (tpl.blocks || []).map((b, index) => ({
         ...b,
         id: 'b_' + Date.now() + '_' + index + '_' + Math.random().toString(36).substring(2, 5),
@@ -2116,8 +2481,13 @@ function duplicateTemplate(id) {
         checklist: (b.checklist || []).map((chk, cIdx) => ({
             ...chk,
             id: 'chk_' + Date.now() + '_' + index + '_' + cIdx + '_' + Math.random().toString(36).substring(2, 5),
+            kind: getItemKind(chk),
+            weight: getItemWeight(chk),
             countInDiscipline: chk.countInDiscipline !== false,
-            completedDates: []
+            createdAt: todayKey,
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {}
         }))
     }));
 
@@ -2162,6 +2532,8 @@ function openChecklistEntryBox(editItemId = null) {
     const box = document.getElementById('blockChecklistEntryBox');
     const titleInp = document.getElementById('chkItemTitle');
     const descInp = document.getElementById('chkItemDesc');
+    const kindSel = document.getElementById('chkItemKind');
+    const weightInp = document.getElementById('chkItemWeight');
     const discToggle = document.getElementById('chkItemDisciplineToggle');
     const saveBtn = document.getElementById('saveChkItemBtn');
     if (!box) return;
@@ -2174,6 +2546,8 @@ function openChecklistEntryBox(editItemId = null) {
             editingDraftChecklistId = editItemId;
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
+            if (kindSel) kindSel.value = getItemKind(item);
+            if (weightInp) weightInp.value = String(getItemWeight(item));
             if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
             saveBtn.innerText = 'Update Entry ✓';
         }
@@ -2181,6 +2555,8 @@ function openChecklistEntryBox(editItemId = null) {
         editingDraftChecklistId = null;
         titleInp.value = '';
         descInp.value = '';
+        if (kindSel) kindSel.value = 'do';
+        if (weightInp) weightInp.value = '1';
         if (discToggle) discToggle.checked = true;
         saveBtn.innerText = 'Add Entry ✓';
     }
@@ -2193,6 +2569,8 @@ function closeChecklistEntryBox() {
     editingDraftChecklistId = null;
     document.getElementById('chkItemTitle').value = '';
     document.getElementById('chkItemDesc').value = '';
+    if (document.getElementById('chkItemKind')) document.getElementById('chkItemKind').value = 'do';
+    if (document.getElementById('chkItemWeight')) document.getElementById('chkItemWeight').value = '1';
     const discToggle = document.getElementById('chkItemDisciplineToggle');
     if (discToggle) discToggle.checked = true;
 }
@@ -2200,9 +2578,13 @@ function closeChecklistEntryBox() {
 function saveDraftChecklistItem() {
     const titleInp = document.getElementById('chkItemTitle');
     const descInp = document.getElementById('chkItemDesc');
+    const kindSel = document.getElementById('chkItemKind');
+    const weightInp = document.getElementById('chkItemWeight');
     const discToggle = document.getElementById('chkItemDisciplineToggle');
     const title = titleInp.value.trim();
     const description = descInp.value.trim();
+    const kind = (kindSel && kindSel.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightInp ? weightInp.value : 1);
     const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
@@ -2215,6 +2597,8 @@ function saveDraftChecklistItem() {
         if (existing) {
             existing.title = title;
             existing.description = description;
+            existing.kind = kind;
+            existing.weight = weight;
             existing.countInDiscipline = countInDiscipline;
         }
     } else {
@@ -2222,8 +2606,13 @@ function saveDraftChecklistItem() {
             id: 'chk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
+            kind,
+            weight,
             countInDiscipline,
-            completedDates: []
+            createdAt: getLocalDateKey(),
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {}
         });
     }
 
@@ -2341,7 +2730,13 @@ function handleBlockSubmit(e) {
 
     const checklistToSave = currentBlockDraftChecklist.map(c => ({
         ...c,
-        countInDiscipline: c.countInDiscipline !== false
+        kind: getItemKind(c),
+        weight: getItemWeight(c),
+        countInDiscipline: c.countInDiscipline !== false,
+        createdAt: c.createdAt || getLocalDateKey(),
+        completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
+        slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
+        slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {}
     }));
 
     if (editingBlockState) {
@@ -2442,8 +2837,12 @@ function editBlock(tplId, blockId, focusChecklistId = null) {
 
     currentBlockDraftChecklist = (block.checklist || []).map(c => ({
         ...c,
+        kind: getItemKind(c),
+        weight: getItemWeight(c),
         countInDiscipline: c.countInDiscipline !== false,
-        completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : []
+        completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
+        slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
+        slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {}
     }));
     closeChecklistEntryBox();
     renderBlockDraftChecklist();
@@ -2976,12 +3375,18 @@ function hideBlockCopyBanner() {
 
 function makeFreshChecklistClones(items) {
     const nowTs = Date.now();
+    const todayKey = getLocalDateKey();
     return (items || []).map((c, idx) => ({
         id: `chk_${nowTs}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
         title: c.title || '',
         description: c.description || '',
+        kind: getItemKind(c),
+        weight: getItemWeight(c),
         countInDiscipline: c.countInDiscipline !== false,
-        completedDates: []
+        createdAt: todayKey,
+        completedDates: [],
+        slippedDates: [],
+        slipNotes: {}
     }));
 }
 
@@ -3008,6 +3413,8 @@ function copyDraftChecklist() {
     copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
         title: c.title || '',
         description: c.description || '',
+        kind: getItemKind(c),
+        weight: getItemWeight(c),
         countInDiscipline: c.countInDiscipline !== false
     }));
     updateChecklistClipboardUI();
@@ -3090,6 +3497,8 @@ function copyBlockToForm(tplId, blockId) {
         copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
             title: c.title,
             description: c.description,
+            kind: getItemKind(c),
+            weight: getItemWeight(c),
             countInDiscipline: c.countInDiscipline !== false
         }));
     }
@@ -3252,13 +3661,22 @@ function applyPushChecklistToTargets() {
         const existingList = Array.isArray(block.checklist) ? block.checklist : [];
 
         if (pushChecklistMode === 'replace') {
-            const existingDatesByTitle = new Map(
-                existingList.map(c => [(c.title || '').trim().toLowerCase(), Array.isArray(c.completedDates) ? [...c.completedDates] : []])
+            const existingMetaByTitle = new Map(
+                existingList.map(c => [(c.title || '').trim().toLowerCase(), {
+                    completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
+                    slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
+                    slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {},
+                    createdAt: c.createdAt || getLocalDateKey()
+                }])
             );
             block.checklist = makeFreshChecklistClones(currentBlockDraftChecklist).map(item => {
                 const key = item.title.trim().toLowerCase();
-                if (existingDatesByTitle.has(key)) {
-                    item.completedDates = existingDatesByTitle.get(key);
+                if (existingMetaByTitle.has(key)) {
+                    const prev = existingMetaByTitle.get(key);
+                    item.completedDates = prev.completedDates;
+                    item.slippedDates = prev.slippedDates;
+                    item.slipNotes = prev.slipNotes;
+                    item.createdAt = prev.createdAt;
                 }
                 return item;
             });
@@ -3274,7 +3692,7 @@ function applyPushChecklistToTargets() {
 }
 
 // ==========================================================================
-// DOM LISTENERS & APP BOOTSTRAP
+// DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
 // ==========================================================================
 
 document.getElementById('logCategory').addEventListener('change', function () {
@@ -3356,12 +3774,14 @@ if ('serviceWorker' in navigator) {
     });
 }
 
-// Seed initial history state so back-gestures know the root tab
-history.replaceState({ tab: 'dashboard', modal: null }, '', '#dashboard');
+// Restore active tab on reload instead of resetting to Today
+const initialTab = resolveInitialTab();
+history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
 
 // Initial local render + immediate cloud sync
 renderCategoryDraftSubcategories();
 resetChecklistPackForm();
+switchTab(initialTab, false, null, true);
 renderApp();
 pullFromCloud();
 

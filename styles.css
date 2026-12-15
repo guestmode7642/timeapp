@@ -3021,3 +3021,161 @@ textarea.form-input {
 .tab-slide-from-left {
     animation: tabSlideFromLeft 0.2s ease-out;
 }
+/* ==========================================================================
+   V8: CUSTOM WEIGHTS, AVOID GUARDRAILS, MIXED PACK SCHEDULES & DUE TASKS
+   ========================================================================== */
+
+.weight-polarity-row {
+    display: grid;
+    grid-template-columns: 1fr 120px;
+    gap: 0.65rem;
+    align-items: end;
+}
+
+.weight-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 0.65rem;
+}
+
+.weight-input-wrap input {
+    width: 100%;
+    background: transparent;
+    border: none;
+    color: #ffffff;
+    font-family: var(--font-mono);
+    font-size: 0.92rem;
+    font-weight: 800;
+    outline: none;
+    text-align: right;
+}
+
+.weight-input-wrap span {
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 800;
+    color: var(--accent-amber);
+}
+
+.weight-pill {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 0.12rem 0.46rem;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.2);
+    border: 1px solid rgba(251, 191, 36, 0.5);
+    color: #fde68a;
+    white-space: nowrap;
+}
+
+.weight-pill.is-heavy {
+    background: rgba(244, 63, 94, 0.22);
+    border-color: rgba(251, 113, 133, 0.55);
+    color: #fecdd3;
+}
+
+.avoid-badge {
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 0.12rem 0.48rem;
+    border-radius: 999px;
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(52, 211, 153, 0.48);
+    color: #a7f3d0;
+    white-space: nowrap;
+}
+
+.avoid-badge.is-slipped {
+    background: rgba(244, 63, 94, 0.28);
+    border-color: rgba(251, 113, 133, 0.65);
+    color: #ffe4e6;
+}
+
+.streak-pill {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 0.12rem 0.46rem;
+    border-radius: 999px;
+    background: rgba(34, 211, 238, 0.16);
+    border: 1px solid rgba(34, 211, 238, 0.45);
+    color: #a5f3fc;
+    white-space: nowrap;
+}
+
+.checklist-item-row.is-avoid-clean {
+    border-color: rgba(52, 211, 153, 0.35);
+    background: rgba(6, 78, 59, 0.18);
+}
+
+.checklist-item-row.is-avoid-slipped {
+    border-color: rgba(244, 63, 94, 0.6);
+    background: rgba(136, 19, 55, 0.28);
+}
+
+.avoid-toggle-btn {
+    border: 1px solid rgba(52, 211, 153, 0.55);
+    background: rgba(6, 95, 70, 0.45);
+    color: #a7f3d0;
+    font-family: var(--font-sans);
+    font-size: 0.74rem;
+    font-weight: 800;
+    padding: 0.3rem 0.65rem;
+    border-radius: 0.48rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.avoid-toggle-btn:hover {
+    filter: brightness(1.15);
+}
+
+.avoid-toggle-btn.is-slipped {
+    border-color: rgba(251, 113, 133, 0.75);
+    background: rgba(190, 18, 60, 0.7);
+    color: #ffffff;
+}
+
+.item-override-box {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(99, 102, 241, 0.38);
+    border-radius: var(--radius-sm);
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.item-schedule-pill {
+    font-family: var(--font-mono);
+    font-size: 0.67rem;
+    font-weight: 700;
+    padding: 0.1rem 0.44rem;
+    border-radius: 999px;
+    background: rgba(99, 102, 241, 0.22);
+    border: 1px solid rgba(129, 140, 248, 0.45);
+    color: #c7d2fe;
+    white-space: nowrap;
+}
+
+.cal-ind-check-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.5rem;
+    padding-top: 0.7rem;
+    border-top: 1px solid var(--border-subtle);
+    align-items: center;
+}
+
+@media (min-width: 820px) {
+    .cal-ind-check-grid {
+        grid-template-columns: 1.35fr 1fr auto 92px auto auto;
+    }
+}

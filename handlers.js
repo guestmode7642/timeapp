@@ -1,5 +1,5 @@
 // ==========================================================================
-// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V8)
+// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V9 — RECURSIVE SUB-CHECKLISTS)
 // ==========================================================================
 
 // --- Tab Navigation, Refresh Persistence & Mobile Back-Gesture / Escape History ---
@@ -28,6 +28,10 @@ function pushModalHistory(modalName) {
 }
 
 function closeTopModal(fromPopState = false) {
+    if (typeof quickSubModalState !== 'undefined' && quickSubModalState) {
+        closeQuickSubItemModal(fromPopState);
+        return true;
+    }
     if (typeof isPushModalOpen !== 'undefined' && isPushModalOpen) {
         closePushChecklistModal(fromPopState);
         return true;
@@ -121,6 +125,7 @@ function switchTasksSubtab(subtab, savePref = true) {
         renderPackDraftItems();
     } else {
         renderTaskQueueList();
+        renderTaskDraftSubItems();
     }
 }
 
@@ -368,100 +373,38 @@ function editLogFromDayInspector(taskId) {
 }
 
 // ==========================================================================
-// GUARDRAIL SLIP PROMPT HELPER & AVOID RULE TOGGLERS
+// V9 UNIVERSAL RECURSIVE TREE ACTIONS (ALL 4 LAYERS + AUTO-COLLAPSE + +SUB)
 // ==========================================================================
 
-function promptForAvoidSlipNote(itemTitle, weight) {
-    const wLabel = formatWeightBadge(weight);
-    const note = prompt(
-        `Record slip for "${itemTitle}" (${wLabel} weight)?\n\nOptional trigger note for future analysis (leave blank & click OK to record, or Cancel to keep Clean):`,
-        ''
-    );
-    return note; // null if cancelled, string (possibly empty) if confirmed
-}
-
-function toggleAdHocAvoidSlip(dateStr, itemId) {
-    ensureChecklistCollections(appData);
-    const list = appData.adHocChecklists[dateStr] || [];
-    const item = list.find(it => it.id === itemId);
-    if (!item) return;
-
-    if (item.slipped) {
-        item.slipped = false;
-        item.slipNote = '';
-        saveData();
-        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
-    } else {
-        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-        if (note === null) return;
-        item.slipped = true;
-        item.slipNote = note.trim();
-        saveData();
-        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+function resolveInheritedScheduleForAncestors(baseSchedule, ancestors) {
+    let eff = baseSchedule || { type: 'manual' };
+    if (Array.isArray(ancestors)) {
+        ancestors.forEach(anc => {
+            if (anc && anc.schedule && anc.schedule.type) {
+                eff = anc.schedule;
+            }
+        });
     }
+    return eff;
 }
 
-function togglePackAvoidSlip(packId, itemId, dateStr) {
-    ensureChecklistCollections(appData);
-    const pack = appData.checklistPacks.find(p => p.id === packId);
-    if (!pack || !Array.isArray(pack.items)) return;
-    const item = pack.items.find(it => it.id === itemId);
-    if (!item) return;
+function toggleChecklistTreeExpand(scopeKey, itemId, defaultCollapsed = false) {
+    const key = makeTreeNodeKey(scopeKey, itemId);
+    const currentlyExpanded = Object.prototype.hasOwnProperty.call(treeExpandState, key)
+        ? Boolean(treeExpandState[key])
+        : !Boolean(defaultCollapsed);
+    treeExpandState[key] = !currentlyExpanded;
 
-    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
-    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
-
-    if (item.slippedDates.includes(dateStr)) {
-        item.slippedDates = item.slippedDates.filter(d => d !== dateStr);
-        delete item.slipNotes[dateStr];
-        saveData();
-        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
-    } else {
-        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-        if (note === null) return;
-        item.slippedDates.push(dateStr);
-        if (note.trim()) item.slipNotes[dateStr] = note.trim();
-        saveData();
-        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
-    }
+    renderTodayChecklists();
+    renderTaskQueueList();
+    if (activeDayInspectorDateStr) renderDayInspectorModalContent();
+    if (activeChecklistModalState) renderBlockChecklistModalContent();
 }
 
-function toggleBlockAvoidSlip(tplId, blockId, chkId, dateStr) {
-    const tpl = appData.templates.find(t => t.id === tplId);
-    if (!tpl || !tpl.blocks) return;
-    const block = tpl.blocks.find(b => b.id === blockId);
-    if (!block || !block.checklist) return;
-    const item = block.checklist.find(c => c.id === chkId);
-    if (!item) return;
-
-    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
-    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
-
-    if (item.slippedDates.includes(dateStr)) {
-        item.slippedDates = item.slippedDates.filter(d => d !== dateStr);
-        delete item.slipNotes[dateStr];
-        saveData();
-        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
-    } else {
-        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-        if (note === null) return;
-        item.slippedDates.push(dateStr);
-        if (note.trim()) item.slipNotes[dateStr] = note.trim();
-        saveData();
-        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
-    }
-}
-
-// ==========================================================================
-// AUTO-SURFACED DUE / OVERDUE ACTION TASKS TWO-WAY SYNC
-// ==========================================================================
-
-function toggleActionTaskFromChecklist(taskId, dateStr) {
-    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+function syncActionTaskCompletionRecord(task, shouldComplete, dateStr) {
     if (!task) return;
-
-    if (!task.completed) {
-        if (editingQueueTaskId === taskId) cancelQueueTaskEdit();
+    if (shouldComplete && !task.completed) {
+        if (editingQueueTaskId === task.id) cancelQueueTaskEdit();
         const todayStr = getLocalDateKey();
         const stamp = (!dateStr || dateStr === todayStr)
             ? toLocalDatetimeString(new Date())
@@ -483,16 +426,480 @@ function toggleActionTaskFromChecklist(taskId, dateStr) {
             note: task.description || '',
             splits: [{ categoryId: task.categoryId, subcategoryId: subId, percentage: 100 }]
         });
-        saveData();
-        showQuickToast(`✅ Completed "${taskTitle}"`);
-    } else {
+    } else if (!shouldComplete && task.completed) {
         task.completed = false;
         task.completedAt = null;
-        // Remove the auto-generated point-in-time completion marker log
         appData.tasks = (appData.tasks || []).filter(t => !(t.sourceTaskId === task.id && t.from === t.to));
+    }
+}
+
+function toggleLiveChecklistNode(layer, refA, refB, itemId, dateStr, scopeKey, targetChecked) {
+    ensureChecklistCollections(appData);
+    const checked = Boolean(targetChecked);
+
+    if (layer === 'action_task') {
+        const task = (appData.tasksQueue || []).find(t => t.id === refA);
+        if (!task || !Array.isArray(task.subItems)) return;
+        const found = findItemInTree(task.subItems, itemId);
+        if (!found) return;
+
+        const opts = { mode: 'boolean', dateStr };
+        toggleTreeNodeDoState(found.item, checked, opts);
+        const autoTitle = syncTreeCollapseAfterToggle(task.subItems, itemId, scopeKey, opts, checked);
+
+        const taskEval = evaluateChecklistTreeNode(task, {
+            mode: 'boolean',
+            dateStr,
+            parentCounted: task.countInDiscipline !== false
+        });
+
+        const wasCompleted = Boolean(task.completed);
+        if (taskEval.isDone && !taskEval.isSlipped && !wasCompleted) {
+            syncActionTaskCompletionRecord(task, true, dateStr);
+            setTreeNodeExpanded(scopeKey, task.id, false);
+            saveData();
+            showQuickToast(`✅ Completed "${task.title || task.text}"`);
+            return;
+        }
+        if ((!taskEval.isDone || taskEval.isSlipped) && wasCompleted) {
+            syncActionTaskCompletionRecord(task, false, dateStr);
+            setTreeNodeExpanded(scopeKey, task.id, true);
+            saveData();
+            showQuickToast(`↩ Reopened "${task.title || task.text}"`);
+            return;
+        }
+
+        saveData();
+        if (autoTitle) showQuickToast(`✅ Completed "${autoTitle}"`);
+        return;
+    }
+
+    if (layer === 'adhoc') {
+        const list = appData.adHocChecklists[refA] || [];
+        const found = findItemInTree(list, itemId);
+        if (!found) return;
+
+        const opts = { mode: 'boolean', dateStr: refA };
+        toggleTreeNodeDoState(found.item, checked, opts);
+        const autoTitle = syncTreeCollapseAfterToggle(list, itemId, scopeKey, opts, checked);
+        saveData();
+        if (autoTitle) showQuickToast(`✅ Completed "${autoTitle}"`);
+        return;
+    }
+
+    if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        if (!pack || !Array.isArray(pack.items)) return;
+        const found = findItemInTree(pack.items, itemId);
+        if (!found) return;
+
+        const inheritedSchedule = resolveInheritedScheduleForAncestors(pack.schedule, found.ancestors);
+        toggleTreeNodeDoState(found.item, checked, { mode: 'dated', dateStr, pack, inheritedSchedule });
+        const autoTitle = syncTreeCollapseAfterToggle(
+            pack.items,
+            itemId,
+            scopeKey,
+            { mode: 'dated', dateStr, pack, inheritedSchedule: pack.schedule },
+            checked
+        );
+        saveData();
+        if (autoTitle) showQuickToast(`✅ Completed "${autoTitle}"`);
+        return;
+    }
+
+    if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        if (!block || !Array.isArray(block.checklist)) return;
+        const found = findItemInTree(block.checklist, itemId);
+        if (!found) return;
+
+        const opts = { mode: 'dated', dateStr };
+        toggleTreeNodeDoState(found.item, checked, opts);
+        const autoTitle = syncTreeCollapseAfterToggle(block.checklist, itemId, scopeKey, opts, checked);
+        saveData();
+        if (autoTitle) showQuickToast(`✅ Completed "${autoTitle}"`);
+    }
+}
+
+function promptForAvoidSlipNote(itemTitle, weight) {
+    const wLabel = formatWeightBadge(weight);
+    return prompt(
+        `Record slip for "${itemTitle}" (${wLabel} weight)?\n\nOptional trigger note for future analysis (leave blank & click OK to record, or Cancel to keep Clean):`,
+        ''
+    );
+}
+
+function toggleLiveAvoidSlip(layer, refA, refB, itemId, dateStr) {
+    ensureChecklistCollections(appData);
+
+    if (layer === 'action_task') {
+        const task = (appData.tasksQueue || []).find(t => t.id === refA);
+        if (!task || !Array.isArray(task.subItems)) return;
+        const found = findItemInTree(task.subItems, itemId);
+        if (!found) return;
+        const item = found.item;
+
+        if (item.slipped) {
+            item.slipped = false;
+            item.slipNote = '';
+            const ev = evaluateChecklistTreeNode(task, { mode: 'boolean', dateStr, parentCounted: task.countInDiscipline !== false });
+            if (ev.isDone && !ev.isSlipped && !task.completed) {
+                syncActionTaskCompletionRecord(task, true, dateStr);
+            }
+            saveData();
+            showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+        } else {
+            const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+            if (note === null) return;
+            item.slipped = true;
+            item.slipNote = note.trim();
+            if (task.completed) {
+                syncActionTaskCompletionRecord(task, false, dateStr);
+            }
+            saveData();
+            showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+        }
+        return;
+    }
+
+    if (layer === 'adhoc') {
+        const list = appData.adHocChecklists[refA] || [];
+        const found = findItemInTree(list, itemId);
+        if (!found) return;
+        const item = found.item;
+
+        if (item.slipped) {
+            item.slipped = false;
+            item.slipNote = '';
+            saveData();
+            showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+        } else {
+            const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+            if (note === null) return;
+            item.slipped = true;
+            item.slipNote = note.trim();
+            saveData();
+            showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+        }
+        return;
+    }
+
+    let rootList = null;
+    if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        if (pack && Array.isArray(pack.items)) rootList = pack.items;
+    } else if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        if (block && Array.isArray(block.checklist)) rootList = block.checklist;
+    }
+    if (!rootList) return;
+
+    const found = findItemInTree(rootList, itemId);
+    if (!found) return;
+    const item = found.item;
+
+    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
+    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
+
+    if (item.slippedDates.includes(dateStr)) {
+        item.slippedDates = item.slippedDates.filter(d => d !== dateStr);
+        delete item.slipNotes[dateStr];
+        saveData();
+        showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
+    } else {
+        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
+        if (note === null) return;
+        item.slippedDates.push(dateStr);
+        if (note.trim()) item.slipNotes[dateStr] = note.trim();
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+    }
+}
+
+// Legacy wrappers kept for safety
+function toggleAdHocAvoidSlip(dateStr, itemId) {
+    toggleLiveAvoidSlip('adhoc', dateStr, '', itemId, dateStr);
+}
+function togglePackAvoidSlip(packId, itemId, dateStr) {
+    toggleLiveAvoidSlip('pack', packId, '', itemId, dateStr);
+}
+function toggleBlockAvoidSlip(tplId, blockId, chkId, dateStr) {
+    toggleLiveAvoidSlip('template', tplId, blockId, chkId, dateStr);
+}
+
+// ==========================================================================
+// QUICK SUB-CHECKLIST ADD MODAL (INLINE +SUB ON ANY LIVE ITEM AT ANY DEPTH)
+// ==========================================================================
+
+let quickSubModalState = null; // { layer, refA, refB, parentItemId, dateStr }
+
+function openQuickSubItemModal(layer, refA, refB, parentItemId, dateStr) {
+    ensureChecklistCollections(appData);
+    let parentTitle = 'Item';
+
+    if (layer === 'action_task') {
+        const task = (appData.tasksQueue || []).find(t => t.id === refA);
+        if (!task) return;
+        if (parentItemId) {
+            const found = findItemInTree(task.subItems || [], parentItemId);
+            if (!found) return;
+            parentTitle = found.item.title || 'Sub-item';
+        } else {
+            parentTitle = task.title || task.text || 'Action Task';
+        }
+    } else if (layer === 'adhoc') {
+        const found = findItemInTree(appData.adHocChecklists[refA] || [], parentItemId);
+        if (!found) return;
+        parentTitle = found.item.title || 'Quick Check';
+    } else if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        const found = pack ? findItemInTree(pack.items || [], parentItemId) : null;
+        if (!found) return;
+        parentTitle = found.item.title || 'Pack Item';
+    } else if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        const found = block ? findItemInTree(block.checklist || [], parentItemId) : null;
+        if (!found) return;
+        parentTitle = found.item.title || 'Block Checklist Item';
+    } else {
+        return;
+    }
+
+    quickSubModalState = { layer, refA, refB, parentItemId, dateStr: dateStr || getEffectiveViewDateStr() };
+
+    const modal = document.getElementById('quickSubItemModal');
+    const titleEl = document.getElementById('quickSubModalTitle');
+    const subEl = document.getElementById('quickSubModalSub');
+    if (titleEl) titleEl.innerText = `↳ Add Sub-Checklist inside "${parentTitle}"`;
+    if (subEl) subEl.innerText = 'Leaf sub-checklists carry the discipline score. Parent auto-completes when all sub-items finish.';
+
+    const form = document.getElementById('quickSubItemForm');
+    if (form) form.reset();
+    if (document.getElementById('quickSubKind')) document.getElementById('quickSubKind').value = 'do';
+    if (document.getElementById('quickSubWeight')) document.getElementById('quickSubWeight').value = '1';
+    if (document.getElementById('quickSubDiscipline')) document.getElementById('quickSubDiscipline').checked = true;
+
+    if (modal) modal.classList.remove('hidden');
+    pushModalHistory('quickSubItem');
+    const inp = document.getElementById('quickSubTitle');
+    if (inp) inp.focus();
+}
+
+function closeQuickSubItemModal(fromPopState = false) {
+    quickSubModalState = null;
+    const modal = document.getElementById('quickSubItemModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'quickSubItem') {
+        history.back();
+    }
+}
+
+function handleQuickSubModalBackdropClick(event) {
+    if (event.target && event.target.id === 'quickSubItemModal') {
+        closeQuickSubItemModal();
+    }
+}
+
+function handleQuickSubItemSubmit(e) {
+    e.preventDefault();
+    if (!quickSubModalState) return;
+
+    const title = (document.getElementById('quickSubTitle')?.value || '').trim();
+    const description = (document.getElementById('quickSubDesc')?.value || '').trim();
+    const kind = (document.getElementById('quickSubKind')?.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(document.getElementById('quickSubWeight')?.value || 1);
+    const countInDiscipline = document.getElementById('quickSubDiscipline')
+        ? document.getElementById('quickSubDiscipline').checked
+        : true;
+
+    if (!title) return;
+
+    const { layer, refA, refB, parentItemId, dateStr } = quickSubModalState;
+    const todayKey = getLocalDateKey();
+    const newId = `sub_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`;
+
+    const forceExpandParentAcrossScopes = (idToExpand) => {
+        Object.keys(treeExpandState).forEach(k => {
+            if (k.endsWith(`::${idToExpand}`)) {
+                treeExpandState[k] = true;
+            }
+        });
+    };
+
+    if (layer === 'action_task') {
+        const task = (appData.tasksQueue || []).find(t => t.id === refA);
+        if (!task) return;
+        if (!Array.isArray(task.subItems)) task.subItems = [];
+
+        const newItem = {
+            id: newId,
+            title,
+            description,
+            kind,
+            weight,
+            countInDiscipline,
+            done: false,
+            slipped: false,
+            slipNote: '',
+            subItems: []
+        };
+
+        if (parentItemId) {
+            const found = findItemInTree(task.subItems, parentItemId);
+            if (!found) return;
+            if (!Array.isArray(found.item.subItems)) found.item.subItems = [];
+            found.item.subItems.push(newItem);
+            forceExpandParentAcrossScopes(parentItemId);
+        } else {
+            task.subItems.push(newItem);
+        }
+        forceExpandParentAcrossScopes(task.id);
+
+        // Adding an unchecked Do sub-item to an already-completed task reopens it cleanly
+        if (kind === 'do' && task.completed) {
+            syncActionTaskCompletionRecord(task, false, dateStr);
+        }
+    } else if (layer === 'adhoc') {
+        const list = appData.adHocChecklists[refA] || [];
+        const found = findItemInTree(list, parentItemId);
+        if (!found) return;
+        if (!Array.isArray(found.item.subItems)) found.item.subItems = [];
+        found.item.subItems.push({
+            id: newId,
+            title,
+            description,
+            kind,
+            weight,
+            countInDiscipline,
+            done: false,
+            slipped: false,
+            slipNote: '',
+            subItems: []
+        });
+        forceExpandParentAcrossScopes(parentItemId);
+    } else if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        const found = pack ? findItemInTree(pack.items || [], parentItemId) : null;
+        if (!found) return;
+        if (!Array.isArray(found.item.subItems)) found.item.subItems = [];
+        found.item.subItems.push({
+            id: newId,
+            title,
+            description,
+            kind,
+            weight,
+            countInDiscipline,
+            schedule: null,
+            createdAt: todayKey,
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {},
+            subItems: []
+        });
+        forceExpandParentAcrossScopes(parentItemId);
+    } else if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        const found = block ? findItemInTree(block.checklist || [], parentItemId) : null;
+        if (!found) return;
+        if (!Array.isArray(found.item.subItems)) found.item.subItems = [];
+        found.item.subItems.push({
+            id: newId,
+            title,
+            description,
+            kind,
+            weight,
+            countInDiscipline,
+            createdAt: todayKey,
+            completedDates: [],
+            slippedDates: [],
+            slipNotes: {},
+            subItems: []
+        });
+        forceExpandParentAcrossScopes(parentItemId);
+    }
+
+    closeQuickSubItemModal();
+    saveData();
+    showQuickToast(`↳ Added sub-checklist "${title}"`);
+}
+
+// ==========================================================================
+// AUTO-SURFACED DUE / OVERDUE ACTION TASKS TWO-WAY SYNC (TREE-AWARE)
+// ==========================================================================
+
+function toggleActionTaskFromChecklist(taskId, dateStr) {
+    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+    if (!task) return;
+
+    if (hasSubItems(task)) {
+        const evBefore = evaluateChecklistTreeNode(task, {
+            mode: 'boolean',
+            dateStr,
+            parentCounted: task.countInDiscipline !== false
+        });
+        const targetChecked = !evBefore.allDoDone;
+        toggleTreeNodeDoState(task, targetChecked, { mode: 'boolean', dateStr });
+
+        const evAfter = evaluateChecklistTreeNode(task, {
+            mode: 'boolean',
+            dateStr,
+            parentCounted: task.countInDiscipline !== false
+        });
+
+        const todayScope = `today:${dateStr}:task:${task.id}`;
+        const inspScope = `insp:${dateStr}:task:${task.id}`;
+
+        if (evAfter.isDone && !evAfter.isSlipped) {
+            syncActionTaskCompletionRecord(task, true, dateStr);
+            collapseCompletedSubtree(task, todayScope, { mode: 'boolean', dateStr });
+            collapseCompletedSubtree(task, inspScope, { mode: 'boolean', dateStr });
+            saveData();
+            showQuickToast(`✅ Completed "${task.title || task.text}"`);
+        } else {
+            syncActionTaskCompletionRecord(task, false, dateStr);
+            setTreeNodeExpanded(todayScope, task.id, true);
+            setTreeNodeExpanded(inspScope, task.id, true);
+            saveData();
+            showQuickToast(targetChecked
+                ? `Checked all Do sub-items in "${task.title || task.text}"`
+                : `↩ Reopened "${task.title || task.text}"`);
+        }
+        return;
+    }
+
+    if (!task.completed) {
+        syncActionTaskCompletionRecord(task, true, dateStr);
+        saveData();
+        showQuickToast(`✅ Completed "${task.title || task.text}"`);
+    } else {
+        syncActionTaskCompletionRecord(task, false, dateStr);
         saveData();
         showQuickToast(`↩ Reopened "${task.title || task.text}"`);
     }
+}
+
+function deleteActionTaskSubItem(taskId, itemId) {
+    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+    if (!task || !Array.isArray(task.subItems)) return;
+    const found = findItemInTree(task.subItems, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Delete "${found.item.title}" and all nested sub-checklists inside it?`
+        : `Remove "${found.item.title}" from this task?`;
+    if (!confirm(msg)) return;
+
+    removeItemFromTree(task.subItems, itemId);
+    if (hasSubItems(task)) {
+        const ev = evaluateChecklistTreeNode(task, { mode: 'boolean', parentCounted: task.countInDiscipline !== false });
+        if (ev.isDone && !ev.isSlipped && !task.completed) {
+            syncActionTaskCompletionRecord(task, true, getEffectiveViewDateStr());
+        }
+    }
+    saveData();
 }
 
 function jumpToEditActionTask(taskId) {
@@ -502,19 +909,35 @@ function jumpToEditActionTask(taskId) {
 }
 
 // ==========================================================================
-// ON-THE-GO QUICK CHECKS (TODAY TAB & DAY INSPECTOR MODAL)
+// ON-THE-GO QUICK CHECKS (TODAY TAB & DAY INSPECTOR MODAL — TREE-AWARE)
 // ==========================================================================
 
 let editingAdHocState = null; // { dateStr, itemId }
+let quickCheckParentTargetId = null;
+
+function updateQuickCheckScoreVisibility(isParentItem) {
+    const row = document.getElementById('quickCheckLeafScoreRow');
+    const hint = document.getElementById('quickCheckParentScoreHint');
+    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+}
+
+function clearQuickCheckParentTarget() {
+    quickCheckParentTargetId = null;
+    const banner = document.getElementById('quickCheckParentBanner');
+    if (banner) banner.classList.add('hidden');
+}
 
 function toggleQuickCheckForm() {
     const box = document.getElementById('quickCheckEntryBox');
     if (!box) return;
-    if (!box.classList.contains('hidden') && !editingAdHocState) {
+    if (!box.classList.contains('hidden') && !editingAdHocState && !quickCheckParentTargetId) {
         closeQuickCheckForm();
         return;
     }
     editingAdHocState = null;
+    clearQuickCheckParentTarget();
+    updateQuickCheckScoreVisibility(false);
     document.getElementById('quickCheckTitle').value = '';
     document.getElementById('quickCheckDesc').value = '';
     if (document.getElementById('quickCheckKind')) document.getElementById('quickCheckKind').value = 'do';
@@ -530,6 +953,8 @@ function closeQuickCheckForm() {
     const box = document.getElementById('quickCheckEntryBox');
     if (box) box.classList.add('hidden');
     editingAdHocState = null;
+    clearQuickCheckParentTarget();
+    updateQuickCheckScoreVisibility(false);
     const tEl = document.getElementById('quickCheckTitle');
     const dEl = document.getElementById('quickCheckDesc');
     const kEl = document.getElementById('quickCheckKind');
@@ -565,13 +990,15 @@ function saveQuickCheckItem() {
 
     if (editingAdHocState) {
         const list = appData.adHocChecklists[editingAdHocState.dateStr] || [];
-        const target = list.find(it => it.id === editingAdHocState.itemId);
-        if (target) {
-            target.title = title;
-            target.description = description;
-            target.kind = kind;
-            target.weight = weight;
-            target.countInDiscipline = countInDiscipline;
+        const found = findItemInTree(list, editingAdHocState.itemId);
+        if (found) {
+            found.item.title = title;
+            found.item.description = description;
+            if (!hasSubItems(found.item)) {
+                found.item.kind = kind;
+                found.item.weight = weight;
+            }
+            found.item.countInDiscipline = countInDiscipline;
         }
         closeQuickCheckForm();
         saveData();
@@ -581,7 +1008,7 @@ function saveQuickCheckItem() {
         if (!Array.isArray(appData.adHocChecklists[dateStr])) {
             appData.adHocChecklists[dateStr] = [];
         }
-        appData.adHocChecklists[dateStr].push({
+        const newNode = {
             id: 'adhoc_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
@@ -590,8 +1017,20 @@ function saveQuickCheckItem() {
             done: false,
             slipped: false,
             slipNote: '',
-            countInDiscipline
-        });
+            countInDiscipline,
+            subItems: []
+        };
+        if (quickCheckParentTargetId) {
+            const parentFound = findItemInTree(appData.adHocChecklists[dateStr], quickCheckParentTargetId);
+            if (parentFound) {
+                if (!Array.isArray(parentFound.item.subItems)) parentFound.item.subItems = [];
+                parentFound.item.subItems.push(newNode);
+            } else {
+                appData.adHocChecklists[dateStr].push(newNode);
+            }
+        } else {
+            appData.adHocChecklists[dateStr].push(newNode);
+        }
         closeQuickCheckForm();
         saveData();
         showQuickToast(`⚡ Added to ${dateStr}`);
@@ -601,10 +1040,12 @@ function saveQuickCheckItem() {
 function editAdHocChecklistItem(dateStr, itemId) {
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
-    const item = list.find(it => it.id === itemId);
-    if (!item) return;
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    const item = found.item;
 
     editingAdHocState = { dateStr, itemId };
+    clearQuickCheckParentTarget();
     const box = document.getElementById('quickCheckEntryBox');
     if (!box) return;
     document.getElementById('quickCheckTitle').value = item.title || '';
@@ -612,6 +1053,7 @@ function editAdHocChecklistItem(dateStr, itemId) {
     if (document.getElementById('quickCheckKind')) document.getElementById('quickCheckKind').value = getItemKind(item);
     if (document.getElementById('quickCheckWeight')) document.getElementById('quickCheckWeight').value = String(getItemWeight(item));
     document.getElementById('quickCheckDisciplineToggle').checked = (item.countInDiscipline !== false);
+    updateQuickCheckScoreVisibility(hasSubItems(item));
     const saveBtn = box.querySelector('.btn-success');
     if (saveBtn) saveBtn.innerText = 'Update Quick Check ✓';
     box.classList.remove('hidden');
@@ -621,27 +1063,34 @@ function editAdHocChecklistItem(dateStr, itemId) {
 function toggleAdHocChecklistItem(dateStr, itemId) {
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
-    const item = list.find(it => it.id === itemId);
-    if (!item) return;
-    item.done = !item.done;
-    saveData();
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    const ev = evaluateChecklistTreeNode(found.item, { mode: 'boolean', dateStr });
+    const targetChecked = hasSubItems(found.item) ? !ev.allDoDone : !found.item.done;
+    toggleLiveChecklistNode('adhoc', dateStr, '', itemId, dateStr, `today:adhoc:${dateStr}`, targetChecked);
 }
 
 function toggleAdHocItemDiscipline(dateStr, itemId) {
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
-    const item = list.find(it => it.id === itemId);
-    if (!item) return;
-    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
     saveData();
 }
 
 function deleteAdHocChecklistItem(dateStr, itemId) {
-    if (!confirm('Delete this quick check item?')) return;
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
-    appData.adHocChecklists[dateStr] = list.filter(it => it.id !== itemId);
-    if (appData.adHocChecklists[dateStr].length === 0) {
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Delete "${found.item.title}" and all sub-checklists inside it?`
+        : 'Delete this quick check item?';
+    if (!confirm(msg)) return;
+
+    removeItemFromTree(list, itemId);
+    if (list.length === 0) {
         delete appData.adHocChecklists[dateStr];
     }
     if (editingAdHocState && editingAdHocState.dateStr === dateStr && editingAdHocState.itemId === itemId) {
@@ -693,20 +1142,22 @@ function saveInspectorQuickCheckItem(dateStr) {
         done: false,
         slipped: false,
         slipNote: '',
-        countInDiscipline
+        countInDiscipline,
+        subItems: []
     });
     saveData();
     showQuickToast(`⚡ Quick check added to ${dateStr}`);
 }
 
 // ==========================================================================
-// INDEPENDENT CHECKLIST PACKS BUILDER (WITH PER-ITEM MIXED SCHEDULES & WEIGHTS)
+// INDEPENDENT CHECKLIST PACKS BUILDER (MIXED SCHEDULES + RECURSIVE SUB-ITEMS)
 // ==========================================================================
 
 let editingPackId = null;
 let currentPackWeekdays = [new Date().getDay()];
 let currentPackDraftItems = [];
 let editingDraftPackItemId = null;
+let targetDraftPackParentId = null;
 let currentPackItemWeekdays = [new Date().getDay()];
 
 function syncPackColorText(val) {
@@ -807,7 +1258,24 @@ function togglePackItemCustomSchedule(enabled) {
     }
 }
 
-function openPackItemEntryBox(editItemId = null) {
+function updatePackItemScoreVisibility(isParentItem) {
+    const row = document.getElementById('packItemLeafScoreRow');
+    const hint = document.getElementById('packItemParentScoreHint');
+    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+}
+
+function clearPackItemParentTarget() {
+    targetDraftPackParentId = null;
+    const banner = document.getElementById('packItemParentBanner');
+    if (banner) banner.classList.add('hidden');
+}
+
+function openPackItemEntryBoxForParent(parentId) {
+    openPackItemEntryBox(null, parentId);
+}
+
+function openPackItemEntryBox(editItemId = null, parentId = null) {
     const box = document.getElementById('packItemEntryBox');
     const titleInp = document.getElementById('packItemTitle');
     const descInp = document.getElementById('packItemDesc');
@@ -816,18 +1284,23 @@ function openPackItemEntryBox(editItemId = null) {
     const discToggle = document.getElementById('packItemDisciplineToggle');
     const customSchToggle = document.getElementById('packItemCustomScheduleToggle');
     const saveBtn = document.getElementById('savePackItemBtn');
+    const parentBanner = document.getElementById('packItemParentBanner');
+    const parentBannerText = document.getElementById('packItemParentBannerText');
     if (!box || !titleInp) return;
 
     box.classList.remove('hidden');
     if (editItemId) {
-        const item = currentPackDraftItems.find(it => it.id === editItemId);
-        if (item) {
+        const found = findItemInTree(currentPackDraftItems, editItemId);
+        if (found) {
+            const item = found.item;
             editingDraftPackItemId = editItemId;
+            clearPackItemParentTarget();
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
             if (kindSel) kindSel.value = getItemKind(item);
             if (weightInp) weightInp.value = String(getItemWeight(item));
             if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
+            updatePackItemScoreVisibility(hasSubItems(item));
 
             const hasCustom = Boolean(item.schedule && item.schedule.type);
             if (customSchToggle) customSchToggle.checked = hasCustom;
@@ -864,6 +1337,19 @@ function openPackItemEntryBox(editItemId = null) {
         }
     } else {
         editingDraftPackItemId = null;
+        targetDraftPackParentId = parentId || null;
+        if (targetDraftPackParentId) {
+            const pFound = findItemInTree(currentPackDraftItems, targetDraftPackParentId);
+            if (pFound && parentBanner && parentBannerText) {
+                parentBannerText.innerText = `↳ Adding sub-checklist inside "${pFound.item.title}"`;
+                parentBanner.classList.remove('hidden');
+            } else {
+                clearPackItemParentTarget();
+            }
+        } else {
+            clearPackItemParentTarget();
+        }
+        updatePackItemScoreVisibility(false);
         titleInp.value = '';
         descInp.value = '';
         if (kindSel) kindSel.value = 'do';
@@ -877,8 +1363,9 @@ function openPackItemEntryBox(editItemId = null) {
         if (document.getElementById('packItemIntervalDays')) document.getElementById('packItemIntervalDays').value = '2';
         if (document.getElementById('packItemMonthDays')) document.getElementById('packItemMonthDays').value = '';
         togglePackItemCustomSchedule(false);
-        if (saveBtn) saveBtn.innerText = 'Add Entry ✓';
+        if (saveBtn) saveBtn.innerText = targetDraftPackParentId ? 'Add Sub-Entry ✓' : 'Add Entry ✓';
     }
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     titleInp.focus();
 }
 
@@ -886,6 +1373,8 @@ function closePackItemEntryBox() {
     const box = document.getElementById('packItemEntryBox');
     if (box) box.classList.add('hidden');
     editingDraftPackItemId = null;
+    clearPackItemParentTarget();
+    updatePackItemScoreVisibility(false);
     const tEl = document.getElementById('packItemTitle');
     const dEl = document.getElementById('packItemDesc');
     const kEl = document.getElementById('packItemKind');
@@ -921,9 +1410,10 @@ function saveDraftPackItem() {
         return;
     }
 
-    const existing = editingDraftPackItemId
-        ? currentPackDraftItems.find(it => it.id === editingDraftPackItemId)
+    const existingFound = editingDraftPackItemId
+        ? findItemInTree(currentPackDraftItems, editingDraftPackItemId)
         : null;
+    const existing = existingFound ? existingFound.item : null;
 
     let itemSchedule = null;
     if (customSchToggle && customSchToggle.checked) {
@@ -965,12 +1455,14 @@ function saveDraftPackItem() {
     if (existing) {
         existing.title = title;
         existing.description = description;
-        existing.kind = kind;
-        existing.weight = weight;
+        if (!hasSubItems(existing)) {
+            existing.kind = kind;
+            existing.weight = weight;
+        }
         existing.countInDiscipline = countInDiscipline;
         existing.schedule = itemSchedule;
     } else {
-        currentPackDraftItems.push({
+        const newItem = {
             id: 'pi_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
@@ -981,8 +1473,20 @@ function saveDraftPackItem() {
             createdAt: getLocalDateKey(),
             completedDates: [],
             slippedDates: [],
-            slipNotes: {}
-        });
+            slipNotes: {},
+            subItems: []
+        };
+        if (targetDraftPackParentId) {
+            const pFound = findItemInTree(currentPackDraftItems, targetDraftPackParentId);
+            if (pFound) {
+                if (!Array.isArray(pFound.item.subItems)) pFound.item.subItems = [];
+                pFound.item.subItems.push(newItem);
+            } else {
+                currentPackDraftItems.push(newItem);
+            }
+        } else {
+            currentPackDraftItems.push(newItem);
+        }
     }
 
     closePackItemEntryBox();
@@ -990,16 +1494,21 @@ function saveDraftPackItem() {
 }
 
 function toggleDraftPackItemDiscipline(itemId) {
-    const item = currentPackDraftItems.find(it => it.id === itemId);
-    if (!item) return;
-    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    const found = findItemInTree(currentPackDraftItems, itemId);
+    if (!found) return;
+    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
     renderPackDraftItems();
 }
 
 function deleteDraftPackItem(itemId) {
-    if (!confirm('Remove this checklist item from the pack?')) return;
-    currentPackDraftItems = currentPackDraftItems.filter(it => it.id !== itemId);
-    if (editingDraftPackItemId === itemId) closePackItemEntryBox();
+    const found = findItemInTree(currentPackDraftItems, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Remove "${found.item.title}" and all nested sub-checklists inside it?`
+        : 'Remove this checklist item from the pack?';
+    if (!confirm(msg)) return;
+    removeItemFromTree(currentPackDraftItems, itemId);
+    if (editingDraftPackItemId === itemId || targetDraftPackParentId === itemId) closePackItemEntryBox();
     renderPackDraftItems();
 }
 
@@ -1098,7 +1607,6 @@ function handleChecklistPackSubmit(e) {
         ? (parseInt(document.getElementById('packStartWeekOffset')?.value, 10) || 0)
         : 0;
 
-    // Auto-anchor Start Date to Today on creation (or preserve original startDate on edit)
     const preservedStartDate = (existingPack && existingPack.schedule && existingPack.schedule.startDate)
         ? existingPack.schedule.startDate
         : getLocalDateKey();
@@ -1115,17 +1623,7 @@ function handleChecklistPackSubmit(e) {
         excludedDates: existingExcluded
     };
 
-    const itemsToSave = currentPackDraftItems.map(it => ({
-        ...it,
-        kind: getItemKind(it),
-        weight: getItemWeight(it),
-        countInDiscipline: it.countInDiscipline !== false,
-        schedule: (it.schedule && it.schedule.type) ? { ...it.schedule } : null,
-        createdAt: it.createdAt || getLocalDateKey(),
-        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : [],
-        slippedDates: Array.isArray(it.slippedDates) ? [...it.slippedDates] : [],
-        slipNotes: (it.slipNotes && typeof it.slipNotes === 'object') ? { ...it.slipNotes } : {}
-    }));
+    const itemsToSave = cloneChecklistTreePreserveHistory(currentPackDraftItems, 'dated');
 
     if (existingPack) {
         existingPack.name = name;
@@ -1176,16 +1674,7 @@ function editChecklistPack(packId, focusItemId = null) {
     const monthDaysEl = document.getElementById('packMonthDays');
     if (monthDaysEl) monthDaysEl.value = Array.isArray(sch.monthDays) ? sch.monthDays.join(', ') : '';
 
-    currentPackDraftItems = (pack.items || []).map(it => ({
-        ...it,
-        kind: getItemKind(it),
-        weight: getItemWeight(it),
-        countInDiscipline: it.countInDiscipline !== false,
-        schedule: (it.schedule && it.schedule.type) ? { ...it.schedule } : null,
-        completedDates: Array.isArray(it.completedDates) ? [...it.completedDates] : [],
-        slippedDates: Array.isArray(it.slippedDates) ? [...it.slippedDates] : [],
-        slipNotes: (it.slipNotes && typeof it.slipNotes === 'object') ? { ...it.slipNotes } : {}
-    }));
+    currentPackDraftItems = cloneChecklistTreePreserveHistory(pack.items || [], 'dated');
 
     const formTitle = document.getElementById('packFormTitle');
     if (formTitle) formTitle.innerText = `✏️ Editing Pack: ${pack.name}`;
@@ -1229,20 +1718,7 @@ function duplicateChecklistPack(packId) {
             excludedDates: [],
             startDate: sch.type === 'manual' ? '' : todayKey
         },
-        items: (pack.items || []).map((it, idx) => ({
-            ...it,
-            id: `pi_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
-            kind: getItemKind(it),
-            weight: getItemWeight(it),
-            countInDiscipline: it.countInDiscipline !== false,
-            schedule: (it.schedule && it.schedule.type)
-                ? { ...it.schedule, startDate: it.schedule.type === 'manual' ? '' : todayKey }
-                : null,
-            createdAt: todayKey,
-            completedDates: [],
-            slippedDates: [],
-            slipNotes: {}
-        }))
+        items: cloneChecklistTreeFresh(pack.items || [], 'dated', 'pi')
     };
 
     appData.checklistPacks.push(cloned);
@@ -1265,16 +1741,12 @@ function togglePackChecklistItem(packId, itemId, dateStr) {
     ensureChecklistCollections(appData);
     const pack = appData.checklistPacks.find(p => p.id === packId);
     if (!pack || !Array.isArray(pack.items)) return;
-    const item = pack.items.find(it => it.id === itemId);
-    if (!item) return;
-
-    if (!Array.isArray(item.completedDates)) item.completedDates = [];
-    if (item.completedDates.includes(dateStr)) {
-        item.completedDates = item.completedDates.filter(d => d !== dateStr);
-    } else {
-        item.completedDates.push(dateStr);
-    }
-    saveData();
+    const found = findItemInTree(pack.items, itemId);
+    if (!found) return;
+    const inheritedSchedule = resolveInheritedScheduleForAncestors(pack.schedule, found.ancestors);
+    const ev = evaluateChecklistTreeNode(found.item, { mode: 'dated', dateStr, pack, inheritedSchedule });
+    const targetChecked = hasSubItems(found.item) ? !ev.allDoDone : !ev.isDone;
+    toggleLiveChecklistNode('pack', packId, '', itemId, dateStr, `today:pack:${packId}:${dateStr}`, targetChecked);
 }
 
 function skipPackOnDate(packId, dateStr) {
@@ -1306,11 +1778,16 @@ function jumpToEditPackItem(packId, itemId) {
 }
 
 function deletePackItemFromToday(packId, itemId) {
-    if (!confirm('Remove this checklist item from the pack?')) return;
     ensureChecklistCollections(appData);
     const pack = appData.checklistPacks.find(p => p.id === packId);
     if (!pack || !Array.isArray(pack.items)) return;
-    pack.items = pack.items.filter(it => it.id !== itemId);
+    const found = findItemInTree(pack.items, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Remove "${found.item.title}" and all sub-checklists inside it from the pack?`
+        : 'Remove this checklist item from the pack?';
+    if (!confirm(msg)) return;
+    removeItemFromTree(pack.items, itemId);
     saveData();
 }
 
@@ -1426,7 +1903,8 @@ function assignIndividualCheckToSelectedDates() {
             done: false,
             slipped: false,
             slipNote: '',
-            countInDiscipline
+            countInDiscipline,
+            subItems: []
         });
     });
 
@@ -1440,7 +1918,7 @@ function assignIndividualCheckToSelectedDates() {
     showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
 }
 
-// --- Action Task -> Today's Quick Check Bridge (for pulling future tasks early) ---
+// --- Action Task -> Today's Quick Check Bridge (preserves nested sub-checklists!) ---
 function sendQueueTaskToTodayCheck(taskId) {
     const task = (appData.tasksQueue || []).find(t => t.id === taskId);
     if (!task) return;
@@ -1470,7 +1948,8 @@ function sendQueueTaskToTodayCheck(taskId) {
         slipped: false,
         slipNote: '',
         countInDiscipline: true,
-        sourceTaskId: task.id
+        sourceTaskId: task.id,
+        subItems: hasSubItems(task) ? cloneChecklistTreePreserveHistory(task.subItems, 'boolean') : []
     });
 
     saveData();
@@ -2045,7 +2524,183 @@ function deleteCategory(id) {
     }
 }
 
-// --- Task Queue Handlers ---
+// ==========================================================================
+// TASK QUEUE & RECURSIVE SUB-CHECKLIST BUILDER HANDLERS
+// ==========================================================================
+
+let currentTaskDraftSubItems = [];
+let editingDraftTaskSubId = null;
+let targetDraftTaskSubParentId = null;
+
+function updateTaskSubScoreVisibility(isParentItem) {
+    const row = document.getElementById('taskSubLeafScoreRow');
+    const hint = document.getElementById('taskSubParentScoreHint');
+    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+}
+
+function clearTaskSubParentTarget() {
+    targetDraftTaskSubParentId = null;
+    const banner = document.getElementById('taskSubParentBanner');
+    if (banner) banner.classList.add('hidden');
+}
+
+function openTaskSubItemEntryBoxForParent(parentId) {
+    openTaskSubItemEntryBox(null, parentId);
+}
+
+function openTaskSubItemEntryBox(editItemId = null, parentId = null) {
+    const box = document.getElementById('taskSubItemEntryBox');
+    const titleInp = document.getElementById('taskSubItemTitle');
+    const descInp = document.getElementById('taskSubItemDesc');
+    const kindSel = document.getElementById('taskSubItemKind');
+    const weightInp = document.getElementById('taskSubItemWeight');
+    const discToggle = document.getElementById('taskSubItemDisciplineToggle');
+    const saveBtn = document.getElementById('saveTaskSubItemBtn');
+    const parentBanner = document.getElementById('taskSubParentBanner');
+    const parentBannerText = document.getElementById('taskSubParentBannerText');
+    if (!box || !titleInp) return;
+
+    box.classList.remove('hidden');
+
+    if (editItemId) {
+        const found = findItemInTree(currentTaskDraftSubItems, editItemId);
+        if (found) {
+            editingDraftTaskSubId = editItemId;
+            clearTaskSubParentTarget();
+            titleInp.value = found.item.title || '';
+            descInp.value = found.item.description || '';
+            if (kindSel) kindSel.value = getItemKind(found.item);
+            if (weightInp) weightInp.value = String(getItemWeight(found.item));
+            if (discToggle) discToggle.checked = (found.item.countInDiscipline !== false);
+            updateTaskSubScoreVisibility(hasSubItems(found.item));
+            if (saveBtn) saveBtn.innerText = 'Update Sub-Item ✓';
+        }
+    } else {
+        editingDraftTaskSubId = null;
+        targetDraftTaskSubParentId = parentId || null;
+        if (targetDraftTaskSubParentId) {
+            const pFound = findItemInTree(currentTaskDraftSubItems, targetDraftTaskSubParentId);
+            if (pFound && parentBanner && parentBannerText) {
+                parentBannerText.innerText = `↳ Adding nested sub-checklist inside "${pFound.item.title}"`;
+                parentBanner.classList.remove('hidden');
+            } else {
+                clearTaskSubParentTarget();
+            }
+        } else {
+            clearTaskSubParentTarget();
+        }
+        updateTaskSubScoreVisibility(false);
+        titleInp.value = '';
+        descInp.value = '';
+        if (kindSel) kindSel.value = 'do';
+        if (weightInp) weightInp.value = '1';
+        if (discToggle) discToggle.checked = true;
+        if (saveBtn) saveBtn.innerText = targetDraftTaskSubParentId ? 'Add Nested Sub-Item ✓' : 'Add Sub-Item ✓';
+    }
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    titleInp.focus();
+}
+
+function closeTaskSubItemEntryBox() {
+    const box = document.getElementById('taskSubItemEntryBox');
+    if (box) box.classList.add('hidden');
+    editingDraftTaskSubId = null;
+    clearTaskSubParentTarget();
+    updateTaskSubScoreVisibility(false);
+    const tEl = document.getElementById('taskSubItemTitle');
+    const dEl = document.getElementById('taskSubItemDesc');
+    const kEl = document.getElementById('taskSubItemKind');
+    const wEl = document.getElementById('taskSubItemWeight');
+    const cEl = document.getElementById('taskSubItemDisciplineToggle');
+    if (tEl) tEl.value = '';
+    if (dEl) dEl.value = '';
+    if (kEl) kEl.value = 'do';
+    if (wEl) wEl.value = '1';
+    if (cEl) cEl.checked = true;
+}
+
+function saveDraftTaskSubItem() {
+    const titleInp = document.getElementById('taskSubItemTitle');
+    const descInp = document.getElementById('taskSubItemDesc');
+    const kindSel = document.getElementById('taskSubItemKind');
+    const weightInp = document.getElementById('taskSubItemWeight');
+    const discToggle = document.getElementById('taskSubItemDisciplineToggle');
+    if (!titleInp) return;
+
+    const title = titleInp.value.trim();
+    const description = descInp ? descInp.value.trim() : '';
+    const kind = (kindSel && kindSel.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(weightInp ? weightInp.value : 1);
+    const countInDiscipline = discToggle ? discToggle.checked : true;
+
+    if (!title) {
+        alert('Please enter a sub-item title.');
+        return;
+    }
+
+    if (editingDraftTaskSubId) {
+        const found = findItemInTree(currentTaskDraftSubItems, editingDraftTaskSubId);
+        if (found) {
+            found.item.title = title;
+            found.item.description = description;
+            if (!hasSubItems(found.item)) {
+                found.item.kind = kind;
+                found.item.weight = weight;
+            }
+            found.item.countInDiscipline = countInDiscipline;
+        }
+    } else {
+        const newSub = {
+            id: 'tsub_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
+            title,
+            description,
+            kind,
+            weight,
+            countInDiscipline,
+            done: false,
+            slipped: false,
+            slipNote: '',
+            subItems: []
+        };
+        if (targetDraftTaskSubParentId) {
+            const pFound = findItemInTree(currentTaskDraftSubItems, targetDraftTaskSubParentId);
+            if (pFound) {
+                if (!Array.isArray(pFound.item.subItems)) pFound.item.subItems = [];
+                pFound.item.subItems.push(newSub);
+            } else {
+                currentTaskDraftSubItems.push(newSub);
+            }
+        } else {
+            currentTaskDraftSubItems.push(newSub);
+        }
+    }
+
+    closeTaskSubItemEntryBox();
+    renderTaskDraftSubItems();
+}
+
+function toggleDraftTaskSubItemDiscipline(itemId) {
+    const found = findItemInTree(currentTaskDraftSubItems, itemId);
+    if (!found) return;
+    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    renderTaskDraftSubItems();
+}
+
+function deleteDraftTaskSubItem(itemId) {
+    const found = findItemInTree(currentTaskDraftSubItems, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Remove "${found.item.title}" and all nested sub-checklists inside it?`
+        : 'Remove this sub-checklist item?';
+    if (!confirm(msg)) return;
+    removeItemFromTree(currentTaskDraftSubItems, itemId);
+    if (editingDraftTaskSubId === itemId || targetDraftTaskSubParentId === itemId) {
+        closeTaskSubItemEntryBox();
+    }
+    renderTaskDraftSubItems();
+}
+
 function handleQueueCategoryChange() {
     const catSelect = document.getElementById('queueTaskCategory');
     const subSelect = document.getElementById('queueTaskSubcategory');
@@ -2064,12 +2719,15 @@ function handleTaskFilterCategoryChange() {
 
 function cancelQueueTaskEdit() {
     editingQueueTaskId = null;
+    currentTaskDraftSubItems = [];
+    closeTaskSubItemEntryBox();
     document.getElementById('queueTaskTitle').value = '';
     document.getElementById('queueTaskText').value = '';
     document.getElementById('queueTaskCustomDeadline').value = '';
     const wEl = document.getElementById('queueTaskWeight');
     if (wEl) wEl.value = '1';
     handleQueueCategoryChange();
+    renderTaskDraftSubItems();
     setFormEditMode('taskQueueForm', false, 'Update Task ✓', '+ Add Action Task');
 }
 
@@ -2087,8 +2745,15 @@ function handleTaskQueueSubmit(e) {
     const description = textInput.value.trim();
     if (!title) return;
 
+    // Flush any unsaved inline sub-item before saving the task
+    const pendingSubTitle = document.getElementById('taskSubItemTitle') ? document.getElementById('taskSubItemTitle').value.trim() : '';
+    if (pendingSubTitle) {
+        saveDraftTaskSubItem();
+    }
+
     const subcategoryId = subSelect ? subSelect.value : 'sub_general';
     const weight = normalizeWeight(weightInput ? weightInput.value : 1);
+    const subItemsToSave = cloneChecklistTreePreserveHistory(currentTaskDraftSubItems, 'boolean');
 
     if (!appData.tasksQueue) appData.tasksQueue = [];
 
@@ -2111,6 +2776,7 @@ function handleTaskQueueSubmit(e) {
             task.deadline = deadlineIso;
             task.weight = weight;
             task.countInDiscipline = true;
+            task.subItems = subItemsToSave;
         }
         cancelQueueTaskEdit();
     } else {
@@ -2124,6 +2790,7 @@ function handleTaskQueueSubmit(e) {
             deadline: deadlineIso,
             weight: weight,
             countInDiscipline: true,
+            subItems: subItemsToSave,
             createdAt: new Date().toISOString(),
             completed: false,
             completedAt: null
@@ -2132,7 +2799,10 @@ function handleTaskQueueSubmit(e) {
         textInput.value = '';
         customDeadlineInput.value = '';
         if (weightInput) weightInput.value = '1';
+        currentTaskDraftSubItems = [];
+        closeTaskSubItemEntryBox();
         handleQueueCategoryChange();
+        renderTaskDraftSubItems();
     }
 
     saveData();
@@ -2156,6 +2826,10 @@ function editQueueTask(id) {
     const weightInput = document.getElementById('queueTaskWeight');
     if (weightInput) weightInput.value = String(getItemWeight(task));
 
+    currentTaskDraftSubItems = cloneChecklistTreePreserveHistory(task.subItems || [], 'boolean');
+    closeTaskSubItemEntryBox();
+    renderTaskDraftSubItems();
+
     setFormEditMode('taskQueueForm', true, 'Update Task ✓', '+ Add Action Task', cancelQueueTaskEdit);
     document.getElementById('taskQueueForm').scrollIntoView({ behavior: 'smooth', block: 'center' });
     document.getElementById('queueTaskTitle').focus();
@@ -2166,26 +2840,10 @@ function completeQueueTaskDirectly(id) {
     if (!task) return;
 
     if (editingQueueTaskId === id) cancelQueueTaskEdit();
-
-    const localTimestamp = toLocalDatetimeString(new Date());
-    task.completed = true;
-    task.completedAt = localTimestamp;
-
-    const taskTitle = task.title || task.text;
-    const subId = task.subcategoryId || 'sub_general';
-    const completionLogId = 'log_' + Date.now();
-    appData.tasks.push({
-        id: completionLogId,
-        sourceTaskId: task.id,
-        categoryId: task.categoryId,
-        subcategoryId: subId,
-        from: localTimestamp,
-        to: localTimestamp,
-        title: `[Completed Task] ${taskTitle}`,
-        note: task.description || '',
-        splits: [{ categoryId: task.categoryId, subcategoryId: subId, percentage: 100 }]
-    });
-
+    if (hasSubItems(task)) {
+        toggleTreeNodeDoState(task, true, { mode: 'boolean', dateStr: getLocalDateKey() });
+    }
+    syncActionTaskCompletionRecord(task, true, getLocalDateKey());
     saveData();
 }
 
@@ -2363,6 +3021,9 @@ function revertActionTaskLog(id) {
     if (queuedTask) {
         queuedTask.completed = false;
         queuedTask.completedAt = null;
+        if (hasSubItems(queuedTask)) {
+            toggleTreeNodeDoState(queuedTask, false, { mode: 'boolean' });
+        }
     } else if (originalTitle) {
         const fallbackCatId = taskLog.categoryId
             || (taskLog.splits && taskLog.splits[0] ? taskLog.splits[0].categoryId : '')
@@ -2380,6 +3041,7 @@ function revertActionTaskLog(id) {
             deadline: calculateDeadlineDate('day'),
             weight: 1,
             countInDiscipline: true,
+            subItems: [],
             createdAt: new Date().toISOString(),
             completed: false,
             completedAt: null
@@ -2473,22 +3135,11 @@ function duplicateTemplate(id) {
     const tpl = appData.templates.find(t => t.id === id);
     if (!tpl) return;
 
-    const todayKey = getLocalDateKey();
     const clonedBlocks = (tpl.blocks || []).map((b, index) => ({
         ...b,
         id: 'b_' + Date.now() + '_' + index + '_' + Math.random().toString(36).substring(2, 5),
         splits: Array.isArray(b.splits) ? b.splits.map(s => ({ ...s })) : undefined,
-        checklist: (b.checklist || []).map((chk, cIdx) => ({
-            ...chk,
-            id: 'chk_' + Date.now() + '_' + index + '_' + cIdx + '_' + Math.random().toString(36).substring(2, 5),
-            kind: getItemKind(chk),
-            weight: getItemWeight(chk),
-            countInDiscipline: chk.countInDiscipline !== false,
-            createdAt: todayKey,
-            completedDates: [],
-            slippedDates: [],
-            slipNotes: {}
-        }))
+        checklist: cloneChecklistTreeFresh(b.checklist || [], 'dated', 'chk')
     }));
 
     const newTemplate = {
@@ -2517,18 +3168,36 @@ function deleteTemplate(id) {
     }
 }
 
-// --- Draft Checklist State for Block Form ---
+// --- Draft Recursive Checklist State for Template Block Form ---
 let currentBlockDraftChecklist = [];
 let editingDraftChecklistId = null;
+let targetDraftBlockChkParentId = null;
+
+function updateBlockChkScoreVisibility(isParentItem) {
+    const row = document.getElementById('chkItemLeafScoreRow');
+    const hint = document.getElementById('chkItemParentScoreHint');
+    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+}
+
+function clearBlockChecklistParentTarget() {
+    targetDraftBlockChkParentId = null;
+    const banner = document.getElementById('chkItemParentBanner');
+    if (banner) banner.classList.add('hidden');
+}
+
+function openChecklistEntryBoxForParent(parentId) {
+    openChecklistEntryBox(null, parentId);
+}
 
 function toggleDraftChecklistDiscipline(itemId) {
-    const item = currentBlockDraftChecklist.find(c => c.id === itemId);
-    if (!item) return;
-    item.countInDiscipline = (item.countInDiscipline === false) ? true : false;
+    const found = findItemInTree(currentBlockDraftChecklist, itemId);
+    if (!found) return;
+    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
     renderBlockDraftChecklist();
 }
 
-function openChecklistEntryBox(editItemId = null) {
+function openChecklistEntryBox(editItemId = null, parentId = null) {
     const box = document.getElementById('blockChecklistEntryBox');
     const titleInp = document.getElementById('chkItemTitle');
     const descInp = document.getElementById('chkItemDesc');
@@ -2536,30 +3205,49 @@ function openChecklistEntryBox(editItemId = null) {
     const weightInp = document.getElementById('chkItemWeight');
     const discToggle = document.getElementById('chkItemDisciplineToggle');
     const saveBtn = document.getElementById('saveChkItemBtn');
+    const parentBanner = document.getElementById('chkItemParentBanner');
+    const parentBannerText = document.getElementById('chkItemParentBannerText');
     if (!box) return;
 
     box.classList.remove('hidden');
 
     if (editItemId) {
-        const item = currentBlockDraftChecklist.find(c => c.id === editItemId);
-        if (item) {
+        const found = findItemInTree(currentBlockDraftChecklist, editItemId);
+        if (found) {
+            const item = found.item;
             editingDraftChecklistId = editItemId;
+            clearBlockChecklistParentTarget();
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
             if (kindSel) kindSel.value = getItemKind(item);
             if (weightInp) weightInp.value = String(getItemWeight(item));
             if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
+            updateBlockChkScoreVisibility(hasSubItems(item));
             saveBtn.innerText = 'Update Entry ✓';
         }
     } else {
         editingDraftChecklistId = null;
+        targetDraftBlockChkParentId = parentId || null;
+        if (targetDraftBlockChkParentId) {
+            const pFound = findItemInTree(currentBlockDraftChecklist, targetDraftBlockChkParentId);
+            if (pFound && parentBanner && parentBannerText) {
+                parentBannerText.innerText = `↳ Adding sub-checklist inside "${pFound.item.title}"`;
+                parentBanner.classList.remove('hidden');
+            } else {
+                clearBlockChecklistParentTarget();
+            }
+        } else {
+            clearBlockChecklistParentTarget();
+        }
+        updateBlockChkScoreVisibility(false);
         titleInp.value = '';
         descInp.value = '';
         if (kindSel) kindSel.value = 'do';
         if (weightInp) weightInp.value = '1';
         if (discToggle) discToggle.checked = true;
-        saveBtn.innerText = 'Add Entry ✓';
+        saveBtn.innerText = targetDraftBlockChkParentId ? 'Add Sub-Entry ✓' : 'Add Entry ✓';
     }
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     titleInp.focus();
 }
 
@@ -2567,6 +3255,8 @@ function closeChecklistEntryBox() {
     const box = document.getElementById('blockChecklistEntryBox');
     if (box) box.classList.add('hidden');
     editingDraftChecklistId = null;
+    clearBlockChecklistParentTarget();
+    updateBlockChkScoreVisibility(false);
     document.getElementById('chkItemTitle').value = '';
     document.getElementById('chkItemDesc').value = '';
     if (document.getElementById('chkItemKind')) document.getElementById('chkItemKind').value = 'do';
@@ -2593,16 +3283,18 @@ function saveDraftChecklistItem() {
     }
 
     if (editingDraftChecklistId) {
-        const existing = currentBlockDraftChecklist.find(c => c.id === editingDraftChecklistId);
-        if (existing) {
-            existing.title = title;
-            existing.description = description;
-            existing.kind = kind;
-            existing.weight = weight;
-            existing.countInDiscipline = countInDiscipline;
+        const found = findItemInTree(currentBlockDraftChecklist, editingDraftChecklistId);
+        if (found) {
+            found.item.title = title;
+            found.item.description = description;
+            if (!hasSubItems(found.item)) {
+                found.item.kind = kind;
+                found.item.weight = weight;
+            }
+            found.item.countInDiscipline = countInDiscipline;
         }
     } else {
-        currentBlockDraftChecklist.push({
+        const newNode = {
             id: 'chk_' + Date.now() + '_' + Math.random().toString(36).substring(2, 5),
             title,
             description,
@@ -2612,8 +3304,20 @@ function saveDraftChecklistItem() {
             createdAt: getLocalDateKey(),
             completedDates: [],
             slippedDates: [],
-            slipNotes: {}
-        });
+            slipNotes: {},
+            subItems: []
+        };
+        if (targetDraftBlockChkParentId) {
+            const pFound = findItemInTree(currentBlockDraftChecklist, targetDraftBlockChkParentId);
+            if (pFound) {
+                if (!Array.isArray(pFound.item.subItems)) pFound.item.subItems = [];
+                pFound.item.subItems.push(newNode);
+            } else {
+                currentBlockDraftChecklist.push(newNode);
+            }
+        } else {
+            currentBlockDraftChecklist.push(newNode);
+        }
     }
 
     closeChecklistEntryBox();
@@ -2621,9 +3325,14 @@ function saveDraftChecklistItem() {
 }
 
 function deleteDraftChecklistItem(itemId) {
-    if (!confirm('Are you sure you want to delete this checklist item?')) return;
-    currentBlockDraftChecklist = currentBlockDraftChecklist.filter(c => c.id !== itemId);
-    if (editingDraftChecklistId === itemId) {
+    const found = findItemInTree(currentBlockDraftChecklist, itemId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Delete "${found.item.title}" and all sub-checklists inside it?`
+        : 'Are you sure you want to delete this checklist item?';
+    if (!confirm(msg)) return;
+    removeItemFromTree(currentBlockDraftChecklist, itemId);
+    if (editingDraftChecklistId === itemId || targetDraftBlockChkParentId === itemId) {
         closeChecklistEntryBox();
     }
     renderBlockDraftChecklist();
@@ -2728,16 +3437,7 @@ function handleBlockSubmit(e) {
     if (!targetTpl) return;
     if (!targetTpl.blocks) targetTpl.blocks = [];
 
-    const checklistToSave = currentBlockDraftChecklist.map(c => ({
-        ...c,
-        kind: getItemKind(c),
-        weight: getItemWeight(c),
-        countInDiscipline: c.countInDiscipline !== false,
-        createdAt: c.createdAt || getLocalDateKey(),
-        completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
-        slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
-        slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {}
-    }));
+    const checklistToSave = cloneChecklistTreePreserveHistory(currentBlockDraftChecklist, 'dated');
 
     if (editingBlockState) {
         const sourceTpl = appData.templates.find(t => t.id === editingBlockState.tplId);
@@ -2835,15 +3535,7 @@ function editBlock(tplId, blockId, focusChecklistId = null) {
         }
     }
 
-    currentBlockDraftChecklist = (block.checklist || []).map(c => ({
-        ...c,
-        kind: getItemKind(c),
-        weight: getItemWeight(c),
-        countInDiscipline: c.countInDiscipline !== false,
-        completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
-        slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
-        slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {}
-    }));
+    currentBlockDraftChecklist = cloneChecklistTreePreserveHistory(block.checklist || [], 'dated');
     closeChecklistEntryBox();
     renderBlockDraftChecklist();
 
@@ -2869,22 +3561,16 @@ function deleteBlock(tplId, blockId) {
     }
 }
 
-// --- Checklist Actions (Works for Today and Any Past/Selected Date) ---
+// --- Checklist Actions (Tree-Aware, Works for Today and Any Past/Selected Date) ---
 function toggleChecklistItemToday(tplId, blockId, chkId, dateKey) {
     const tpl = appData.templates.find(t => t.id === tplId);
-    if (!tpl || !tpl.blocks) return;
-    const block = tpl.blocks.find(b => b.id === blockId);
+    const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
     if (!block || !block.checklist) return;
-    const item = block.checklist.find(c => c.id === chkId);
-    if (!item) return;
-
-    if (!Array.isArray(item.completedDates)) item.completedDates = [];
-    if (item.completedDates.includes(dateKey)) {
-        item.completedDates = item.completedDates.filter(d => d !== dateKey);
-    } else {
-        item.completedDates.push(dateKey);
-    }
-    saveData();
+    const found = findItemInTree(block.checklist, chkId);
+    if (!found) return;
+    const ev = evaluateChecklistTreeNode(found.item, { mode: 'dated', dateStr: dateKey });
+    const targetChecked = hasSubItems(found.item) ? !ev.allDoDone : !ev.isDone;
+    toggleLiveChecklistNode('template', tplId, blockId, chkId, dateKey, `today:tpl:${tplId}:${blockId}:${dateKey}`, targetChecked);
 }
 
 function jumpToEditChecklistItem(tplId, blockId, chkId) {
@@ -2893,12 +3579,16 @@ function jumpToEditChecklistItem(tplId, blockId, chkId) {
 }
 
 function deleteChecklistItemFromToday(tplId, blockId, chkId) {
-    if (!confirm('Remove this item from the template checklist?')) return;
     const tpl = appData.templates.find(t => t.id === tplId);
-    if (!tpl || !tpl.blocks) return;
-    const block = tpl.blocks.find(b => b.id === blockId);
+    const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
     if (!block || !block.checklist) return;
-    block.checklist = block.checklist.filter(c => c.id !== chkId);
+    const found = findItemInTree(block.checklist, chkId);
+    if (!found) return;
+    const msg = hasSubItems(found.item)
+        ? `Remove "${found.item.title}" and all sub-checklists inside it from this template block?`
+        : 'Remove this item from the template checklist?';
+    if (!confirm(msg)) return;
+    removeItemFromTree(block.checklist, chkId);
     saveData();
 }
 
@@ -3212,6 +3902,9 @@ function applyNewSortableOrder(containerId, orderedIds) {
     } else if (containerId === 'packDraftItemsContainer') {
         currentPackDraftItems = reorderArrayBySubsetIds(currentPackDraftItems, orderedIds);
         renderPackDraftItems();
+    } else if (containerId === 'taskDraftSubItemsContainer') {
+        currentTaskDraftSubItems = reorderArrayBySubsetIds(currentTaskDraftSubItems, orderedIds);
+        renderTaskDraftSubItems();
     } else if (containerId === 'catDraftSubcategoriesList') {
         currentCategoryDraftSubcategories = reorderArrayBySubsetIds(currentCategoryDraftSubcategories, orderedIds);
         renderCategoryDraftSubcategories();
@@ -3338,7 +4031,7 @@ function applyNewSortableOrder(containerId, orderedIds) {
 })();
 
 // ==========================================================================
-// COPY BLOCK, CHECKLIST CLIPBOARD & PUSH TO MULTIPLE TEMPLATES
+// COPY BLOCK, RECURSIVE CHECKLIST CLIPBOARD & PUSH TO MULTIPLE TEMPLATES
 // ==========================================================================
 
 let copiedChecklistItems = [];
@@ -3374,20 +4067,7 @@ function hideBlockCopyBanner() {
 }
 
 function makeFreshChecklistClones(items) {
-    const nowTs = Date.now();
-    const todayKey = getLocalDateKey();
-    return (items || []).map((c, idx) => ({
-        id: `chk_${nowTs}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
-        title: c.title || '',
-        description: c.description || '',
-        kind: getItemKind(c),
-        weight: getItemWeight(c),
-        countInDiscipline: c.countInDiscipline !== false,
-        createdAt: todayKey,
-        completedDates: [],
-        slippedDates: [],
-        slipNotes: {}
-    }));
+    return cloneChecklistTreeFresh(items || [], 'dated', 'chk');
 }
 
 function updateChecklistClipboardUI() {
@@ -3395,30 +4075,24 @@ function updateChecklistClipboardUI() {
     const pasteBtn = document.getElementById('pasteDraftChecklistBtn');
     const pushBtn = document.getElementById('pushDraftChecklistBtn');
     const hasDraftItems = Array.isArray(currentBlockDraftChecklist) && currentBlockDraftChecklist.length > 0;
-    const copiedCount = copiedChecklistItems.length;
+    const copiedLeafCount = countTreeLeaves(copiedChecklistItems);
 
     if (copyBtn) copyBtn.classList.toggle('hidden', !hasDraftItems);
     if (pushBtn) pushBtn.classList.toggle('hidden', !hasDraftItems);
 
     if (pasteBtn) {
-        pasteBtn.classList.toggle('hidden', copiedCount === 0);
-        if (copiedCount > 0) {
-            pasteBtn.innerText = `📥 Paste (${copiedCount})`;
+        pasteBtn.classList.toggle('hidden', copiedChecklistItems.length === 0);
+        if (copiedChecklistItems.length > 0) {
+            pasteBtn.innerText = `📥 Paste (${copiedLeafCount})`;
         }
     }
 }
 
 function copyDraftChecklist() {
     if (!currentBlockDraftChecklist || currentBlockDraftChecklist.length === 0) return;
-    copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
-        title: c.title || '',
-        description: c.description || '',
-        kind: getItemKind(c),
-        weight: getItemWeight(c),
-        countInDiscipline: c.countInDiscipline !== false
-    }));
+    copiedChecklistItems = cloneChecklistTreeFresh(currentBlockDraftChecklist, 'dated', 'clip');
     updateChecklistClipboardUI();
-    showQuickToast(`📋 Copied ${copiedChecklistItems.length} checklist item(s)`);
+    showQuickToast(`📋 Copied ${countTreeLeaves(copiedChecklistItems)} check(s)`);
 }
 
 function handlePasteDraftChecklistClick() {
@@ -3430,7 +4104,7 @@ function handlePasteDraftChecklistClick() {
     const bar = document.getElementById('checklistPasteOptionsBar');
     const summary = document.getElementById('pasteOptionsSummary');
     if (summary) {
-        summary.innerText = `Paste ${copiedChecklistItems.length} copied item(s) into this block:`;
+        summary.innerText = `Paste ${countTreeLeaves(copiedChecklistItems)} copied check(s) into this block:`;
     }
     if (bar) bar.classList.toggle('hidden');
 }
@@ -3443,6 +4117,7 @@ function closePasteOptionsBar() {
 function applyPastedChecklist(mode) {
     if (copiedChecklistItems.length === 0) return;
     const freshClones = makeFreshChecklistClones(copiedChecklistItems);
+    const leafCount = countTreeLeaves(freshClones);
     if (mode === 'replace') {
         currentBlockDraftChecklist = freshClones;
     } else {
@@ -3451,8 +4126,8 @@ function applyPastedChecklist(mode) {
     closePasteOptionsBar();
     renderBlockDraftChecklist();
     showQuickToast(mode === 'replace'
-        ? `↻ Replaced checklist with ${freshClones.length} item(s)`
-        : `📥 Appended ${freshClones.length} checklist item(s)`);
+        ? `↻ Replaced checklist with ${leafCount} check(s)`
+        : `📥 Appended ${leafCount} check(s)`);
 }
 
 function copyBlockToForm(tplId, blockId) {
@@ -3494,13 +4169,7 @@ function copyBlockToForm(tplId, blockId) {
 
     currentBlockDraftChecklist = makeFreshChecklistClones(block.checklist || []);
     if (currentBlockDraftChecklist.length > 0) {
-        copiedChecklistItems = currentBlockDraftChecklist.map(c => ({
-            title: c.title,
-            description: c.description,
-            kind: getItemKind(c),
-            weight: getItemWeight(c),
-            countInDiscipline: c.countInDiscipline !== false
-        }));
+        copiedChecklistItems = cloneChecklistTreeFresh(currentBlockDraftChecklist, 'dated', 'clip');
     }
 
     closeChecklistEntryBox();
@@ -3566,7 +4235,7 @@ function renderPushChecklistTargets() {
     const currentEnd = document.getElementById('blockEndTime')?.value || '';
 
     if (subEl) {
-        subEl.innerText = `Pushing ${currentBlockDraftChecklist.length} checklist item(s). Matching blocks are pre-selected.`;
+        subEl.innerText = `Pushing ${countTreeLeaves(currentBlockDraftChecklist)} check(s) (including nested sub-checklists). Matching blocks are pre-selected.`;
     }
 
     listEl.innerHTML = '';
@@ -3589,7 +4258,7 @@ function renderPushChecklistTargets() {
             const isExactLabelMatch = currentLabel && bLabelLower === currentLabel;
             const isSameSlotAndCat = currentCatId && b.categoryId === currentCatId && b.start === currentStart && b.end === currentEnd;
             const isStrongMatch = Boolean(isExactLabelMatch || isSameSlotAndCat);
-            const existingChkCount = (b.checklist && b.checklist.length) ? b.checklist.length : 0;
+            const existingChkCount = countTreeLeaves(b.checklist || []);
 
             return `
                 <label class="push-block-option ${isStrongMatch ? 'is-match' : ''}">
@@ -3603,7 +4272,7 @@ function renderPushChecklistTargets() {
                                 <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span> • ${escapeHtml(b.label)}
                             </div>
                             <div style="font-size:0.71rem; color:var(--text-secondary);">
-                                ${escapeHtml(cat.name)} • Currently ${existingChkCount} item(s)
+                                ${escapeHtml(cat.name)} • Currently ${existingChkCount} check(s)
                             </div>
                         </div>
                     </div>
@@ -3661,25 +4330,10 @@ function applyPushChecklistToTargets() {
         const existingList = Array.isArray(block.checklist) ? block.checklist : [];
 
         if (pushChecklistMode === 'replace') {
-            const existingMetaByTitle = new Map(
-                existingList.map(c => [(c.title || '').trim().toLowerCase(), {
-                    completedDates: Array.isArray(c.completedDates) ? [...c.completedDates] : [],
-                    slippedDates: Array.isArray(c.slippedDates) ? [...c.slippedDates] : [],
-                    slipNotes: (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {},
-                    createdAt: c.createdAt || getLocalDateKey()
-                }])
+            block.checklist = mergeChecklistTreeHistoryByTitle(
+                existingList,
+                makeFreshChecklistClones(currentBlockDraftChecklist)
             );
-            block.checklist = makeFreshChecklistClones(currentBlockDraftChecklist).map(item => {
-                const key = item.title.trim().toLowerCase();
-                if (existingMetaByTitle.has(key)) {
-                    const prev = existingMetaByTitle.get(key);
-                    item.completedDates = prev.completedDates;
-                    item.slippedDates = prev.slippedDates;
-                    item.slipNotes = prev.slipNotes;
-                    item.createdAt = prev.createdAt;
-                }
-                return item;
-            });
         } else {
             block.checklist = [...existingList, ...makeFreshChecklistClones(currentBlockDraftChecklist)];
         }
@@ -3780,6 +4434,7 @@ history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
 
 // Initial local render + immediate cloud sync
 renderCategoryDraftSubcategories();
+renderTaskDraftSubItems();
 resetChecklistPackForm();
 switchTab(initialTab, false, null, true);
 renderApp();

@@ -1,5 +1,5 @@
 // ==========================================================================
-// UI RENDER ENGINE (V8)
+// UI RENDER ENGINE (V9 — RECURSIVE SUB-CHECKLISTS ACROSS ALL 4 LAYERS)
 // ==========================================================================
 
 let activeTodayTemplateId = null;
@@ -7,7 +7,7 @@ let activeLogDetailId = null;
 let activeTemplateDetailId = null;
 let activeDayInspectorDateStr = null;
 
-// --- Compact Badge Helpers for Weights, Guardrails & Streaks ---
+// --- Compact Badge Helpers for Weights, Guardrails, Streaks & Tree Rollups ---
 function renderWeightPillHtml(weight) {
     const w = normalizeWeight(weight);
     if (Math.abs(w - 1) <= 0.001) return '';
@@ -17,10 +17,399 @@ function renderWeightPillHtml(weight) {
 
 function renderStreakPillHtml(streak, kind = 'do', weight = 1) {
     const s = parseInt(streak, 10) || 0;
-    const minShow = (kind === 'avoid' || normalizeWeight(weight) > 1) ? 1 : 2;
+    const minShow = (kind === 'avoid' || kind === 'parent' || normalizeWeight(weight) > 1) ? 1 : 2;
     if (s < minShow) return '';
     return `<span class="streak-pill" title="Current streak: ${s} active day(s)">🔥 ${s}d</span>`;
 }
+
+function renderTreeRollupPillHtml(evalNode) {
+    if (!evalNode || evalNode.isLeaf) return '';
+    const statusClass = evalNode.isDone && !evalNode.isSlipped
+        ? 'is-done'
+        : (evalNode.isPartial ? 'is-partial' : '');
+
+    let wtText = '';
+    if (evalNode.doLeavesCount > 0) {
+        const earned = Number(evalNode.earnedDisplayWeight.toFixed(1));
+        const total = Number(evalNode.displayWeight.toFixed(1));
+        wtText = ` · ${earned}/${total}x`;
+    } else if (evalNode.avoidLeavesCount > 0) {
+        const totalW = Number(evalNode.totalLeafWeightAll.toFixed(1));
+        wtText = ` · 🛡️ ${totalW}x`;
+    }
+
+    const donePrefix = (evalNode.isDone && !evalNode.isSlipped) ? '✓ ' : '';
+    return `<span class="tree-rollup-pill ${statusClass}" title="Sub-checklists completed & rolled-up leaf discipline weight">${donePrefix}${evalNode.doneLeaves}/${evalNode.totalLeaves}${wtText}</span>`;
+}
+
+// ==========================================================================
+// V9 UNIVERSAL RECURSIVE TREE RENDERERS (LIVE, DRAFT BUILDERS & PREVIEW)
+// ==========================================================================
+
+function getSubTreeDepthClass(depth) {
+    if (depth >= 3) return 'depth-capped';
+    if (depth === 2) return 'depth-3';
+    if (depth === 1) return 'depth-2';
+    return '';
+}
+
+function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
+    if (!Array.isArray(evalNodes) || evalNodes.length === 0) return '';
+
+    const {
+        layer = 'adhoc',      // 'action_task' | 'adhoc' | 'pack' | 'template'
+        refA = '',            // taskId | dateStr | packId | tplId
+        refB = '',            // '' | '' | '' | blockId
+        dateStr = getEffectiveViewDateStr(),
+        scopeKey = 'default',
+        pack = null,
+        tplId = null,
+        showAddSub = true,
+        showEdit = false,
+        showDelete = false,
+        showAdHocDiscToggle = false,
+        sortableRoots = false,
+        modalEditMode = false,
+        inheritedSchedule = null
+    } = opts;
+
+    const baseSchedule = inheritedSchedule || (pack ? pack.schedule : null);
+
+    return evalNodes.map((ev, idx) => {
+        const item = ev.item;
+        const isRootSortable = sortableRoots && depth === 0;
+        const depthTagHtml = depth >= 3
+            ? `<span class="tree-depth-tag" title="Nesting depth level ${depth + 1}">L${depth + 1}</span>`
+            : '';
+        const customSchBadge = (layer === 'pack' && item.schedule && item.schedule.type)
+            ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(item.schedule))}</span>`
+            : '';
+        const notScoredBadge = !ev.counted
+            ? `<span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>`
+            : '';
+
+        let streakHtml = '';
+        if (layer === 'pack' && pack) {
+            const st = calculateItemStreak({ source: 'pack', pack, item, inheritedSchedule: baseSchedule }, dateStr);
+            streakHtml = renderStreakPillHtml(st, ev.isLeaf ? ev.kind : 'parent', ev.weight);
+        } else if (layer === 'template' && tplId) {
+            const st = calculateItemStreak({ source: 'template', tplId, item }, dateStr);
+            streakHtml = renderStreakPillHtml(st, ev.isLeaf ? ev.kind : 'parent', ev.weight);
+        }
+
+        const dragHandleHtml = isRootSortable
+            ? `<span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>`
+            : '';
+        const indexHtml = isRootSortable
+            ? `<span class="sortable-index">${idx + 1}.</span>`
+            : '';
+
+        const addSubBtnHtml = showAddSub
+            ? `<button type="button" onclick="openQuickSubItemModal('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}')" class="btn-sub-add" title="Add sub-checklist inside this item">+ Sub</button>`
+            : '';
+
+        let editBtnHtml = '';
+        if (showEdit) {
+            if (layer === 'adhoc') {
+                editBtnHtml = `<button type="button" onclick="editAdHocChecklistItem('${refA}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>`;
+            } else if (layer === 'pack') {
+                const fn = modalEditMode ? 'editPackItemFromModal' : 'jumpToEditPackItem';
+                editBtnHtml = `<button type="button" onclick="${fn}('${refA}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>`;
+            } else if (layer === 'template') {
+                const fn = modalEditMode ? 'editChecklistItemFromModal' : 'jumpToEditChecklistItem';
+                editBtnHtml = `<button type="button" onclick="${fn}('${refA}', '${refB}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>`;
+            }
+        }
+
+        let deleteBtnHtml = '';
+        if (showDelete) {
+            if (layer === 'action_task') {
+                deleteBtnHtml = `<button type="button" onclick="deleteActionTaskSubItem('${refA}', '${item.id}')" class="btn-icon-delete" title="Remove sub-item">✕</button>`;
+            } else if (layer === 'adhoc') {
+                deleteBtnHtml = `<button type="button" onclick="deleteAdHocChecklistItem('${refA}', '${item.id}')" class="btn-icon-delete" title="Delete quick check">✕</button>`;
+            } else if (layer === 'pack') {
+                deleteBtnHtml = `<button type="button" onclick="deletePackItemFromToday('${refA}', '${item.id}')" class="btn-icon-delete" title="Delete item">✕</button>`;
+            } else if (layer === 'template') {
+                deleteBtnHtml = `<button type="button" onclick="deleteChecklistItemFromToday('${refA}', '${refB}', '${item.id}')" class="btn-icon-delete" title="Delete item">✕</button>`;
+            }
+        }
+
+        const adHocDiscBtnHtml = (layer === 'adhoc' && showAdHocDiscToggle)
+            ? `<button type="button" onclick="toggleAdHocItemDiscipline('${refA}', '${item.id}')" class="discipline-toggle-pill ${item.countInDiscipline !== false ? '' : 'is-off'}" title="Toggle Discipline scoring">${item.countInDiscipline !== false ? '🎯' : '○'}</button>`
+            : '';
+
+        // --- BRANCH A: PARENT NODE (HAS ACTIVE SUB-CHECKLISTS) ---
+        if (!ev.isLeaf) {
+            const isExpanded = isTreeNodeExpanded(scopeKey, item.id, ev);
+            const rowClasses = [
+                'checklist-item-row',
+                'is-parent-node',
+                ev.isSlipped ? 'is-avoid-slipped' : (ev.isDone ? 'is-done' : (ev.isPartial ? 'is-partial-parent' : ''))
+            ].filter(Boolean).join(' ');
+
+            const parentControlHtml = ev.hasDoLeaves
+                ? `<input type="checkbox" class="form-checkbox ${ev.someDoDone ? 'is-indeterminate' : ''}" style="margin-top:0.18rem;"
+                        ${ev.allDoDone ? 'checked' : ''}
+                        title="${ev.allDoDone ? 'Uncheck all sub-checklists inside' : 'Check all Do sub-checklists inside'}"
+                        onchange="toggleLiveChecklistNode('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}', '${scopeKey}', this.checked)">`
+                : `<span class="avoid-badge ${ev.isSlipped ? 'is-slipped' : ''}" style="margin-top:0.15rem;">${ev.isSlipped ? '⚠️' : '🛡️'}</span>`;
+
+            const slipPillHtml = ev.avoidSlippedCount > 0
+                ? `<span class="avoid-badge is-slipped">⚠️ ${ev.avoidSlippedCount} slip</span>`
+                : '';
+
+            const nextEffSchedule = (layer === 'pack') ? getEffectiveItemSchedule(item, baseSchedule) : null;
+            const childrenHtml = isExpanded
+                ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
+                        ${renderLiveChecklistTreeHtml(ev.children, {
+                            ...opts,
+                            sortableRoots: false,
+                            inheritedSchedule: nextEffSchedule
+                        }, depth + 1)}
+                   </div>`
+                : '';
+
+            return `
+                <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+                    <div class="${rowClasses}">
+                        <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
+                            ${dragHandleHtml}
+                            <button type="button" class="tree-chevron-btn"
+                                onclick="toggleChecklistTreeExpand('${scopeKey}', '${item.id}', ${ev.isDone && !ev.isSlipped ? 'true' : 'false'})"
+                                title="${isExpanded ? 'Collapse sub-checklists' : 'Expand sub-checklists'}"
+                                aria-label="${isExpanded ? 'Collapse' : 'Expand'}">${isExpanded ? '▾' : '▸'}</button>
+                            ${parentControlHtml}
+                            <div style="min-width:0; flex:1; cursor:pointer;"
+                                onclick="toggleChecklistTreeExpand('${scopeKey}', '${item.id}', ${ev.isDone && !ev.isSlipped ? 'true' : 'false'})">
+                                <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
+                                    ${depthTagHtml}
+                                    <span class="checklist-item-title">${indexHtml}${escapeHtml(item.title)}</span>
+                                    ${renderTreeRollupPillHtml(ev)}
+                                    ${slipPillHtml}
+                                    ${streakHtml}
+                                    ${customSchBadge}
+                                    ${notScoredBadge}
+                                </div>
+                                ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
+                            </div>
+                        </div>
+                        <div class="btn-row" style="flex-shrink:0;">
+                            ${addSubBtnHtml}
+                            ${adHocDiscBtnHtml}
+                            ${editBtnHtml}
+                            ${deleteBtnHtml}
+                        </div>
+                    </div>
+                    ${childrenHtml}
+                </div>
+            `;
+        }
+
+        // --- BRANCH B: LEAF NODE (CARRIES DISCIPLINE SCORE) ---
+        const weightHtml = renderWeightPillHtml(ev.weight);
+
+        if (ev.kind === 'avoid') {
+            const slipNote = (layer === 'adhoc' || layer === 'action_task')
+                ? (item.slipNote || '')
+                : ((item.slipNotes && item.slipNotes[dateStr]) ? item.slipNotes[dateStr] : '');
+
+            return `
+                <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+                    <div class="checklist-item-row ${ev.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean'}">
+                        <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
+                            ${dragHandleHtml}
+                            <div style="min-width:0; flex:1;">
+                                <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
+                                    ${depthTagHtml}
+                                    ${indexHtml}
+                                    <span class="avoid-badge ${ev.isSlipped ? 'is-slipped' : ''}">${ev.isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
+                                    <span class="checklist-item-title">${escapeHtml(item.title)}</span>
+                                    ${weightHtml}
+                                    ${streakHtml}
+                                    ${customSchBadge}
+                                    ${notScoredBadge}
+                                </div>
+                                ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
+                                ${ev.isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
+                            </div>
+                        </div>
+                        <div class="btn-row" style="flex-shrink:0;">
+                            <button type="button" onclick="toggleLiveAvoidSlip('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}')" class="avoid-toggle-btn ${ev.isSlipped ? 'is-slipped' : ''}" title="Tap to record a slip or restore Clean">
+                                ${ev.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
+                            </button>
+                            ${addSubBtnHtml}
+                            ${editBtnHtml}
+                            ${deleteBtnHtml}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Standard ✅ Do Leaf Node
+        return `
+            <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+                <div class="checklist-item-row ${ev.isDone ? 'is-done' : ''}">
+                    <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
+                        ${dragHandleHtml}
+                        <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
+                            <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
+                                ${ev.isDone ? 'checked' : ''}
+                                onchange="toggleLiveChecklistNode('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}', '${scopeKey}', this.checked)">
+                            <div style="min-width:0;">
+                                <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
+                                    ${depthTagHtml}
+                                    <span class="checklist-item-title">${indexHtml}${escapeHtml(item.title)}</span>
+                                    ${weightHtml}
+                                    ${streakHtml}
+                                    ${customSchBadge}
+                                    ${notScoredBadge}
+                                </div>
+                                ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
+                            </div>
+                        </label>
+                    </div>
+                    <div class="btn-row" style="flex-shrink:0;">
+                        ${addSubBtnHtml}
+                        ${adHocDiscBtnHtml}
+                        ${editBtnHtml}
+                        ${deleteBtnHtml}
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+// Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
+function renderDraftChecklistTreeHtml(items, config, depth = 0) {
+    if (!Array.isArray(items) || items.length === 0) return '';
+    const {
+        onAddSub,
+        onToggleDisc,
+        onEdit,
+        onDelete,
+        showSchedule = false
+    } = config;
+
+    return items.map((item, idx) => {
+        const isParent = hasSubItems(item);
+        const isRoot = depth === 0;
+        const isCounted = item.countInDiscipline !== false;
+        const depthTagHtml = depth >= 3 ? `<span class="tree-depth-tag">L${depth + 1}</span>` : '';
+
+        let scoreBadgesHtml = '';
+        if (isParent) {
+            const ev = evaluateChecklistTreeNode(item, { mode: 'boolean', parentCounted: isCounted });
+            const wt = Number(ev.totalLeafWeightAll.toFixed(1));
+            scoreBadgesHtml = `<span class="tree-rollup-pill" title="Parent container — leaf sub-checklists carry the discipline score">↳ ${ev.totalLeaves} sub · ${wt}x</span>`;
+        } else {
+            const kind = getItemKind(item);
+            const kindBadge = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
+            const weightHtml = renderWeightPillHtml(getItemWeight(item));
+            scoreBadgesHtml = `${kindBadge}${weightHtml}`;
+        }
+
+        const customSchBadge = (showSchedule && item.schedule && item.schedule.type)
+            ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(item.schedule))}</span>`
+            : '';
+
+        const childrenHtml = isParent
+            ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
+                    ${renderDraftChecklistTreeHtml(item.subItems, config, depth + 1)}
+               </div>`
+            : '';
+
+        return `
+            <div class="checklist-tree-node ${isRoot ? 'sortable-item' : ''}" ${isRoot ? `data-id="${item.id}"` : ''}>
+                <div class="template-block-row ${isParent ? 'is-parent-node' : ''}">
+                    <div style="display:flex; align-items:center; gap:0.45rem; min-width:0; flex:1;">
+                        ${isRoot ? '<span class="drag-handle" title="Drag to reorder">⋮⋮</span>' : '<span style="color:var(--accent-cyan); font-size:0.78rem; font-weight:800;">↳</span>'}
+                        <div style="min-width:0;">
+                            <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap; font-weight:700; color:#fff; font-size:0.82rem;">
+                                ${depthTagHtml}
+                                <span>${isRoot ? `<span class="sortable-index">${idx + 1}.</span>` : ''}${escapeHtml(item.title)}</span>
+                                ${scoreBadgesHtml}
+                                ${customSchBadge}
+                            </div>
+                            ${item.description ? `<div class="desc-multiline" style="font-size:0.73rem; color:var(--text-secondary);">${escapeHtml(item.description)}</div>` : ''}
+                        </div>
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" onclick="${onAddSub}('${item.id}')" class="btn-sub-add" title="Add sub-checklist inside this item">+ Sub</button>
+                        <button type="button" onclick="${onToggleDisc}('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this item (and any sub-items) counts toward Discipline Score">
+                            ${isCounted ? '🎯' : '○ Off'}
+                        </button>
+                        <button type="button" onclick="${onEdit}('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                        <button type="button" onclick="${onDelete}('${item.id}')" class="btn-icon-delete">✕</button>
+                    </div>
+                </div>
+                ${childrenHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+// Read-Only Preview Tree Renderer (Saved Checklist Packs & Template Inspector Modal)
+function renderReadonlyChecklistTreeHtml(items, opts = {}, depth = 0) {
+    if (!Array.isArray(items) || items.length === 0) return '';
+    const { pack = null, showSchedule = false, showStreaks = false, inheritedSchedule = null } = opts;
+    const baseSch = inheritedSchedule || (pack ? pack.schedule : null);
+
+    return items.map((it, i) => {
+        const isParent = hasSubItems(it);
+        const depthTagHtml = depth >= 3 ? `<span class="tree-depth-tag">L${depth + 1}</span>` : '';
+        const customSchBadge = (showSchedule && it.schedule && it.schedule.type)
+            ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(it.schedule))}</span>`
+            : '';
+
+        let badgesHtml = '';
+        if (isParent) {
+            const ev = evaluateChecklistTreeNode(it, { mode: 'boolean', parentCounted: it.countInDiscipline !== false });
+            badgesHtml = `<span class="tree-rollup-pill">↳ ${ev.totalLeaves} sub · ${Number(ev.totalLeafWeightAll.toFixed(1))}x</span>`;
+        } else {
+            const kind = getItemKind(it);
+            badgesHtml = `${kind === 'avoid' ? '<span class="avoid-badge">🛡️ Avoid</span>' : ''}${renderWeightPillHtml(getItemWeight(it))}`;
+        }
+
+        let streakHtml = '';
+        if (showStreaks && pack) {
+            const st = calculateItemStreak({ source: 'pack', pack, item: it, inheritedSchedule: baseSch });
+            streakHtml = renderStreakPillHtml(st, isParent ? 'parent' : getItemKind(it), getItemWeight(it));
+        }
+
+        const nextSch = pack ? getEffectiveItemSchedule(it, baseSch) : null;
+        const childrenHtml = isParent
+            ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
+                    ${renderReadonlyChecklistTreeHtml(it.subItems, { ...opts, inheritedSchedule: nextSch }, depth + 1)}
+               </div>`
+            : '';
+
+        return `
+            <div class="checklist-tree-node">
+                <div class="template-block-row" style="padding:0.45rem 0.65rem;">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
+                            ${depthTagHtml}
+                            <span class="font-mono" style="color:var(--accent-cyan); font-size:0.74rem; font-weight:800;">${depth === 0 ? `${i + 1}.` : '↳'}</span>
+                            <span style="color:#fff; font-weight:700; font-size:0.84rem;">${escapeHtml(it.title)}</span>
+                            ${badgesHtml}
+                            ${customSchBadge}
+                            ${streakHtml}
+                            ${it.countInDiscipline === false ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
+                        </div>
+                        ${it.description ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary); margin-left:1.25rem;">${escapeHtml(it.description)}</div>` : ''}
+                    </div>
+                </div>
+                ${childrenHtml}
+            </div>
+        `;
+    }).join('');
+}
+
+// ==========================================================================
+// MAIN RENDER ORCHESTRATOR
+// ==========================================================================
 
 function renderApp() {
     ensureChecklistCollections(appData);
@@ -64,6 +453,7 @@ function renderApp() {
     renderTasksTable();
     renderTemplatesList();
     renderTaskQueueList();
+    renderTaskDraftSubItems();
     renderChecklistPacksList();
     renderTodayChecklists();
 
@@ -690,9 +1080,9 @@ function renderTemplatesList() {
                     ? ` <span class="split-badge">⚡ Split (${userSplits.length})</span>`
                     : '';
 
-                const chkCount = (b.checklist && b.checklist.length) ? b.checklist.length : 0;
-                const chkBadge = chkCount > 0
-                    ? ` <span class="split-badge">📋 ${chkCount}</span>`
+                const chkLeafCount = countTreeLeaves(b.checklist || []);
+                const chkBadge = chkLeafCount > 0
+                    ? ` <span class="split-badge">📋 ${chkLeafCount}</span>`
                     : '';
                 return `
                     <div class="template-block-row">
@@ -729,6 +1119,47 @@ function renderTemplatesList() {
         `;
         container.appendChild(div);
     });
+}
+
+// ==========================================================================
+// ACTION TASKS DRAFT SUB-CHECKLISTS & QUEUE LIST RENDERERS
+// ==========================================================================
+
+function renderTaskDraftSubItems() {
+    const container = document.getElementById('taskDraftSubItemsContainer');
+    const weightWrap = document.getElementById('queueTaskWeightWrap');
+    const hintEl = document.getElementById('queueTaskSubScoreHint');
+    if (!container) return;
+
+    const items = (typeof currentTaskDraftSubItems !== 'undefined' && Array.isArray(currentTaskDraftSubItems))
+        ? currentTaskDraftSubItems
+        : [];
+
+    const hasDraftSubs = items.length > 0;
+    if (weightWrap) weightWrap.style.opacity = hasDraftSubs ? '0.45' : '1';
+    if (hintEl) hintEl.classList.toggle('hidden', !hasDraftSubs);
+
+    if (!hasDraftSubs) {
+        container.innerHTML = `<div class="empty-state" style="padding:0.7rem; font-size:0.8rem;">Optional — click <strong>+ Add Sub-Item</strong> to break this task into nested sub-checklists.</div>`;
+        return;
+    }
+
+    container.innerHTML = renderDraftChecklistTreeHtml(items, {
+        onAddSub: 'openTaskSubItemEntryBoxForParent',
+        onToggleDisc: 'toggleDraftTaskSubItemDiscipline',
+        onEdit: 'openTaskSubItemEntryBox',
+        onDelete: 'deleteDraftTaskSubItem',
+        showSchedule: false
+    }, 0);
+}
+
+function searchMatchesSubItems(items, query) {
+    if (!Array.isArray(items) || !query) return false;
+    return items.some(it =>
+        (it.title || '').toLowerCase().includes(query)
+        || (it.description || '').toLowerCase().includes(query)
+        || searchMatchesSubItems(it.subItems, query)
+    );
 }
 
 function renderTaskQueueList() {
@@ -820,7 +1251,9 @@ function renderTaskQueueList() {
         if (t.completed) return false;
         const tTitle = (t.title || t.text || '').toLowerCase();
         const tDesc = (t.description || '').toLowerCase();
-        if (searchText && !tTitle.includes(searchText) && !tDesc.includes(searchText)) return false;
+        if (searchText && !tTitle.includes(searchText) && !tDesc.includes(searchText) && !searchMatchesSubItems(t.subItems, searchText)) {
+            return false;
+        }
         if (selectedCatFilter !== 'all' && t.categoryId !== selectedCatFilter) return false;
 
         const taskSubId = t.subcategoryId || 'sub_general';
@@ -877,39 +1310,71 @@ function renderTaskQueueList() {
 
         const displayTitle = task.title || task.text;
         const displayDesc = task.description || '';
-        const weightHtml = renderWeightPillHtml(getItemWeight(task));
+        const taskHasSubs = hasSubItems(task);
+        const taskEval = taskHasSubs
+            ? evaluateChecklistTreeNode(task, { mode: 'boolean', dateStr: todayKey, parentCounted: task.countInDiscipline !== false })
+            : null;
+        const weightOrRollupHtml = taskHasSubs
+            ? renderTreeRollupPillHtml(taskEval)
+            : renderWeightPillHtml(getItemWeight(task));
+
+        const scopeKey = `queue:task:${task.id}`;
+        const isTaskExpanded = taskHasSubs ? isTreeNodeExpanded(scopeKey, task.id, taskEval) : false;
+
+        let subTreeHtml = '';
+        if (taskHasSubs && isTaskExpanded) {
+            subTreeHtml = `
+                <div class="task-sublist-wrap">
+                    ${renderLiveChecklistTreeHtml(taskEval.children, {
+                        layer: 'action_task',
+                        refA: task.id,
+                        refB: '',
+                        dateStr: todayKey,
+                        scopeKey,
+                        showAddSub: true,
+                        showEdit: false,
+                        showDelete: true
+                    }, 1)}
+                </div>
+            `;
+        }
 
         const div = document.createElement('div');
-        div.className = `task-queue-card ${urgencyClass}`;
+        div.className = `task-queue-card ${urgencyClass} ${taskHasSubs ? 'has-subitems' : ''}`;
         div.innerHTML = `
-            <div style="display:flex; align-items:flex-start; gap:0.75rem; min-width:0;">
-                <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
-                <div style="min-width:0;">
-                    <div class="task-queue-title">
-                        <span>${escapeHtml(displayTitle)}</span>
-                        ${badgeHtml}
-                        ${weightHtml}
-                        ${isAutoInToday ? '<span class="pack-rule-badge">✓ In Today\'s Checklist</span>' : ''}
-                    </div>
-                    ${displayDesc ? `<p class="desc-multiline task-queue-desc">${escapeHtml(displayDesc)}</p>` : ''}
-                    <div class="task-queue-meta">
-                        Due: <strong class="font-mono" style="color:#fff;">${escapeHtml(formattedDeadline)}</strong> • <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
+            <div class="task-queue-card-top">
+                <div style="display:flex; align-items:flex-start; gap:0.65rem; min-width:0; flex:1;">
+                    ${taskHasSubs ? `<button type="button" class="tree-chevron-btn" onclick="toggleChecklistTreeExpand('${scopeKey}', '${task.id}', ${taskEval.isDone && !taskEval.isSlipped ? 'true' : 'false'})" title="${isTaskExpanded ? 'Collapse' : 'Expand'}">${isTaskExpanded ? '▾' : '▸'}</button>` : ''}
+                    <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
+                    <div style="min-width:0;">
+                        <div class="task-queue-title">
+                            <span>${escapeHtml(displayTitle)}</span>
+                            ${badgeHtml}
+                            ${weightOrRollupHtml}
+                            ${isAutoInToday ? '<span class="pack-rule-badge">✓ In Today\'s Checklist</span>' : ''}
+                        </div>
+                        ${displayDesc ? `<p class="desc-multiline task-queue-desc">${escapeHtml(displayDesc)}</p>` : ''}
+                        <div class="task-queue-meta">
+                            Due: <strong class="font-mono" style="color:#fff;">${escapeHtml(formattedDeadline)}</strong> • <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
+                        </div>
                     </div>
                 </div>
+                <div class="btn-row" style="flex-shrink:0;">
+                    <button type="button" onclick="openQuickSubItemModal('action_task', '${task.id}', '', '', '${todayKey}')" class="btn-sub-add" title="Add sub-checklist to this task">+ Sub</button>
+                    ${!isAutoInToday ? `<button onclick="sendQueueTaskToTodayCheck('${task.id}')" class="btn btn-view btn-sm" title="Pull early into Today's Quick Checks">→ Today's Check</button>` : ''}
+                    <button onclick="editQueueTask('${task.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                    <button onclick="completeQueueTaskDirectly('${task.id}')" class="btn btn-success btn-sm">Done ✓</button>
+                    <button onclick="deleteQueueTask('${task.id}')" class="btn-icon-delete">✕</button>
+                </div>
             </div>
-            <div class="btn-row" style="flex-shrink:0;">
-                ${!isAutoInToday ? `<button onclick="sendQueueTaskToTodayCheck('${task.id}')" class="btn btn-view btn-sm" title="Pull early into Today's Quick Checks">→ Today's Check</button>` : ''}
-                <button onclick="editQueueTask('${task.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                <button onclick="completeQueueTaskDirectly('${task.id}')" class="btn btn-success btn-sm">Done ✓</button>
-                <button onclick="deleteQueueTask('${task.id}')" class="btn-icon-delete">✕</button>
-            </div>
+            ${subTreeHtml}
         `;
         container.appendChild(div);
     });
 }
 
 // ==========================================================================
-// CHECKLIST PACKS BUILDER & LIST RENDERERS (WITH MIXED ITEM SCHEDULES & WEIGHTS)
+// CHECKLIST PACKS BUILDER & LIST RENDERERS (WITH NESTED SUB-CHECKLISTS)
 // ==========================================================================
 
 function renderPackDraftItems() {
@@ -926,41 +1391,13 @@ function renderPackDraftItems() {
         return;
     }
 
-    items.forEach((item, idx) => {
-        const isCounted = item.countInDiscipline !== false;
-        const kind = getItemKind(item);
-        const weightHtml = renderWeightPillHtml(getItemWeight(item));
-        const kindBadge = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
-        const customSchBadge = (item.schedule && item.schedule.type)
-            ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(item.schedule))}</span>`
-            : '';
-
-        const div = document.createElement('div');
-        div.className = 'template-block-row sortable-item';
-        div.dataset.id = item.id;
-        div.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
-                <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-                <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap; font-weight:700; color:#fff; font-size:0.84rem;">
-                        <span><span class="sortable-index">${idx + 1}.</span>${escapeHtml(item.title)}</span>
-                        ${kindBadge}
-                        ${weightHtml}
-                        ${customSchBadge}
-                    </div>
-                    ${item.description ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary);">${escapeHtml(item.description)}</div>` : ''}
-                </div>
-            </div>
-            <div class="btn-row">
-                <button type="button" onclick="toggleDraftPackItemDiscipline('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this item counts toward Discipline Score">
-                    ${isCounted ? '🎯' : '○ Off'}
-                </button>
-                <button type="button" onclick="openPackItemEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                <button type="button" onclick="deleteDraftPackItem('${item.id}')" class="btn-icon-delete">✕</button>
-            </div>
-        `;
-        container.appendChild(div);
-    });
+    container.innerHTML = renderDraftChecklistTreeHtml(items, {
+        onAddSub: 'openPackItemEntryBoxForParent',
+        onToggleDisc: 'toggleDraftPackItemDiscipline',
+        onEdit: 'openPackItemEntryBox',
+        onDelete: 'deleteDraftPackItem',
+        showSchedule: true
+    }, 0);
 }
 
 function renderChecklistPacksList() {
@@ -979,9 +1416,7 @@ function renderChecklistPacksList() {
         if (!q) return true;
         if ((pack.name || '').toLowerCase().includes(q)) return true;
         if (formatPackScheduleSummary(pack).toLowerCase().includes(q)) return true;
-        return (pack.items || []).some(it =>
-            (it.title || '').toLowerCase().includes(q) || (it.description || '').toLowerCase().includes(q)
-        );
+        return searchMatchesSubItems(pack.items || [], q);
     });
 
     container.innerHTML = '';
@@ -1008,33 +1443,12 @@ function renderChecklistPacksList() {
             : 'Pin dates in Calendar ➔ ✅ Checklists';
 
         const itemsPreviewHtml = items.length > 0
-            ? items.map((it, i) => {
-                const kind = getItemKind(it);
-                const weightHtml = renderWeightPillHtml(getItemWeight(it));
-                const kindBadge = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
-                const customSchBadge = (it.schedule && it.schedule.type)
-                    ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(it.schedule))}</span>`
-                    : '';
-                const streak = calculateItemStreak({ source: 'pack', pack, item: it });
-                const streakHtml = renderStreakPillHtml(streak, kind, getItemWeight(it));
-
-                return `
-                    <div class="template-block-row" style="padding:0.45rem 0.65rem;">
-                        <div style="min-width:0;">
-                            <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                <span class="font-mono" style="color:var(--accent-cyan); font-size:0.74rem; font-weight:800;">${i + 1}.</span>
-                                <span style="color:#fff; font-weight:700; font-size:0.84rem;">${escapeHtml(it.title)}</span>
-                                ${kindBadge}
-                                ${weightHtml}
-                                ${customSchBadge}
-                                ${streakHtml}
-                                ${it.countInDiscipline === false ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${it.description ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary); margin-left:1.25rem;">${escapeHtml(it.description)}</div>` : ''}
-                        </div>
-                    </div>
-                `;
-            }).join('')
+            ? renderReadonlyChecklistTreeHtml(items, {
+                pack,
+                showSchedule: true,
+                showStreaks: true,
+                inheritedSchedule: pack.schedule
+            }, 0)
             : `<div class="empty-state" style="padding:0.65rem; font-size:0.8rem;">No items in this pack yet.</div>`;
 
         const card = document.createElement('div');
@@ -1293,7 +1707,6 @@ function renderCalendarMatrix() {
                     updateAssignmentBar();
                 };
             } else {
-                // 'checklists' mode: multi-select dates to pin/unpin packs or drop individual checks
                 const isSelected = selectedDatesSet.has(dateKey);
                 const activePacks = getActivePacksForDate(dateKey);
                 const adHocCount = getAdHocChecklistsForDate(dateKey).length;
@@ -1404,8 +1817,104 @@ function renderChecklistAssignButtons() {
 }
 
 // ==========================================================================
-// DAY DISCIPLINE INSPECTOR & PAST-DAY EDITOR MODAL RENDERER
+// DAY DISCIPLINE INSPECTOR & PAST-DAY EDITOR MODAL RENDERER (TREE-AWARE)
 // ==========================================================================
+
+function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = false) {
+    const t = entry.task;
+    const cat = appData.categories.find(c => c.id === t.categoryId) || { name: 'Task', color: '#f43f5e' };
+    const taskHasSubs = hasSubItems(t);
+    const statusPill = entry.isDone
+        ? `<span class="avoid-badge">✓ Done</span>`
+        : (entry.isOverdue
+            ? `<span class="urgency-pill day">Overdue (${escapeHtml(entry.deadlineKey)})</span>`
+            : `<span class="urgency-pill day">Due Today</span>`);
+
+    if (!taskHasSubs) {
+        return `
+            <div class="checklist-item-row ${entry.isDone ? 'is-done' : ''}">
+                <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
+                    <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
+                        ${entry.isDone ? 'checked' : ''}
+                        onchange="toggleActionTaskFromChecklist('${t.id}', '${dateStr}')">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                            <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
+                            <span class="checklist-item-title">${escapeHtml(t.title || t.text)}</span>
+                            ${statusPill}
+                            ${renderWeightPillHtml(getItemWeight(t))}
+                        </div>
+                        ${t.description ? `<div class="checklist-item-desc">${escapeHtml(t.description)}</div>` : ''}
+                    </div>
+                </label>
+                <div class="btn-row" style="flex-shrink:0;">
+                    <button type="button" onclick="openQuickSubItemModal('action_task', '${t.id}', '', '', '${dateStr}')" class="btn-sub-add" title="Add sub-checklist">+ Sub</button>
+                    ${showEditBtn ? `<button type="button" onclick="jumpToEditActionTask('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>` : ''}
+                </div>
+            </div>
+        `;
+    }
+
+    const ev = entry.evalNode || evaluateChecklistTreeNode(t, { mode: 'boolean', dateStr, parentCounted: t.countInDiscipline !== false });
+    const scopeKey = `${scopePrefix}:task:${t.id}`;
+    const isExpanded = isTreeNodeExpanded(scopeKey, t.id, ev);
+    const rowClasses = [
+        'checklist-item-row',
+        'is-parent-node',
+        ev.isSlipped ? 'is-avoid-slipped' : (ev.isDone ? 'is-done' : (ev.isPartial ? 'is-partial-parent' : ''))
+    ].filter(Boolean).join(' ');
+
+    const parentControlHtml = ev.hasDoLeaves
+        ? `<input type="checkbox" class="form-checkbox ${ev.someDoDone ? 'is-indeterminate' : ''}" style="margin-top:0.18rem;"
+                ${ev.allDoDone ? 'checked' : ''}
+                title="${ev.allDoDone ? 'Uncheck all sub-checklists & reopen task' : 'Check all Do sub-checklists'}"
+                onchange="toggleActionTaskFromChecklist('${t.id}', '${dateStr}')">`
+        : `<span class="avoid-badge ${ev.isSlipped ? 'is-slipped' : ''}" style="margin-top:0.15rem;">${ev.isSlipped ? '⚠️' : '🛡️'}</span>`;
+
+    const childrenHtml = isExpanded
+        ? `<div class="sub-tree-children">
+                ${renderLiveChecklistTreeHtml(ev.children, {
+                    layer: 'action_task',
+                    refA: t.id,
+                    refB: '',
+                    dateStr,
+                    scopeKey,
+                    showAddSub: true,
+                    showEdit: false,
+                    showDelete: true
+                }, 1)}
+           </div>`
+        : '';
+
+    return `
+        <div class="checklist-tree-node">
+            <div class="${rowClasses}">
+                <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
+                    <button type="button" class="tree-chevron-btn"
+                        onclick="toggleChecklistTreeExpand('${scopeKey}', '${t.id}', ${ev.isDone && !ev.isSlipped ? 'true' : 'false'})"
+                        title="${isExpanded ? 'Collapse sub-checklists' : 'Expand sub-checklists'}">${isExpanded ? '▾' : '▸'}</button>
+                    ${parentControlHtml}
+                    <div style="min-width:0; flex:1; cursor:pointer;"
+                        onclick="toggleChecklistTreeExpand('${scopeKey}', '${t.id}', ${ev.isDone && !ev.isSlipped ? 'true' : 'false'})">
+                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                            <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
+                            <span class="checklist-item-title">${escapeHtml(t.title || t.text)}</span>
+                            ${statusPill}
+                            ${renderTreeRollupPillHtml(ev)}
+                            ${ev.avoidSlippedCount > 0 ? `<span class="avoid-badge is-slipped">⚠️ ${ev.avoidSlippedCount} slip</span>` : ''}
+                        </div>
+                        ${t.description ? `<div class="checklist-item-desc">${escapeHtml(t.description)}</div>` : ''}
+                    </div>
+                </div>
+                <div class="btn-row" style="flex-shrink:0;">
+                    <button type="button" onclick="openQuickSubItemModal('action_task', '${t.id}', '', '', '${dateStr}')" class="btn-sub-add" title="Add sub-checklist">+ Sub</button>
+                    ${showEditBtn ? `<button type="button" onclick="jumpToEditActionTask('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>` : ''}
+                </div>
+            </div>
+            ${childrenHtml}
+        </div>
+    `;
+}
 
 function renderDayInspectorModalContent() {
     if (!activeDayInspectorDateStr) return;
@@ -1511,7 +2020,7 @@ function renderDayInspectorModalContent() {
     `;
     bodyEl.appendChild(heroDiv);
 
-    // 2. Unified Editable Checklists Section (Due Tasks + Quick Checks + Active Packs + Template Blocks)
+    // 2. Unified Editable Recursive Checklists Section
     const dueActionTasks = getActionTasksForChecklistDate(dateStr);
     const surfacedIds = new Set(dueActionTasks.map(x => x.task.id));
     const adHocItems = getAdHocChecklistsForDate(dateStr).filter(it => !(it.sourceTaskId && surfacedIds.has(it.sourceTaskId)));
@@ -1562,201 +2071,102 @@ function renderDayInspectorModalContent() {
         </div>
     `;
 
-    // 2.0 Auto-Surfaced Due / Overdue Action Tasks
-    dueActionTasks.forEach(entry => {
-        const t = entry.task;
-        const cat = appData.categories.find(c => c.id === t.categoryId) || { name: 'Task', color: '#f43f5e' };
-        const row = document.createElement('div');
-        row.className = `checklist-item-row ${entry.isDone ? 'is-done' : ''}`;
-        row.innerHTML = `
-            <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                    ${entry.isDone ? 'checked' : ''}
-                    onchange="toggleActionTaskFromChecklist('${t.id}', '${dateStr}')">
-                <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                        <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
-                        <span class="checklist-item-title">${escapeHtml(t.title || t.text)}</span>
-                        <span class="urgency-pill day">${entry.isDone ? '✓ Completed' : (entry.isOverdue ? '🔥 Overdue' : '🔥 Due Today')}</span>
-                        ${renderWeightPillHtml(getItemWeight(t))}
-                    </div>
-                    ${t.description ? `<div class="checklist-item-desc">${escapeHtml(t.description)}</div>` : ''}
-                </div>
-            </label>
+    // 2.0 Auto-Surfaced Action Tasks (Recursive)
+    if (dueActionTasks.length > 0) {
+        const grp = document.createElement('div');
+        grp.className = 'stack-sm';
+        grp.innerHTML = `
+            <div style="font-size:0.75rem; font-weight:800; color:#fda4af; text-transform:uppercase; letter-spacing:0.04em;">🔥 Due &amp; Overdue Action Tasks</div>
+            ${dueActionTasks.map(entry => renderActionTaskTreeRowHtml(entry, dateStr, `insp:${dateStr}`, false)).join('')}
         `;
-        chkSection.appendChild(row);
-    });
+        chkSection.appendChild(grp);
+    }
 
-    // 2a. Quick Checks
-    adHocItems.forEach(item => {
-        const kind = getItemKind(item);
-        const isSlipped = kind === 'avoid' && Boolean(item.slipped);
-        const isDone = kind === 'do' && Boolean(item.done);
-        const isCounted = item.countInDiscipline !== false;
-        const weightHtml = renderWeightPillHtml(getItemWeight(item));
+    // 2a. Quick Checks (Recursive)
+    if (adHocItems.length > 0) {
+        const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, { mode: 'boolean', dateStr, parentCounted: true }));
+        const grp = document.createElement('div');
+        grp.className = 'stack-sm';
+        grp.innerHTML = `
+            <div style="font-size:0.75rem; font-weight:800; color:#67e8f9; text-transform:uppercase; letter-spacing:0.04em;">⚡ Quick Checks</div>
+            ${renderLiveChecklistTreeHtml(adHocEvals, {
+                layer: 'adhoc',
+                refA: dateStr,
+                refB: '',
+                dateStr,
+                scopeKey: `insp:adhoc:${dateStr}`,
+                showAddSub: true,
+                showEdit: false,
+                showDelete: true
+            }, 0)}
+        `;
+        chkSection.appendChild(grp);
+    }
 
-        const row = document.createElement('div');
-        row.className = `checklist-item-row ${kind === 'avoid' ? (isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean') : (isDone ? 'is-done' : '')}`;
-
-        if (kind === 'avoid') {
-            row.innerHTML = `
-                <div style="min-width:0; flex:1;">
-                    <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                        <span class="avoid-badge ${isSlipped ? 'is-slipped' : ''}">${isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                        <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                        ${weightHtml}
-                        <span class="pack-rule-badge">⚡ Quick</span>
-                        ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                    </div>
-                    ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                    ${isSlipped && item.slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(item.slipNote)}</div>` : ''}
-                </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="toggleAdHocAvoidSlip('${dateStr}', '${item.id}')" class="avoid-toggle-btn ${isSlipped ? 'is-slipped' : ''}">
-                        ${isSlipped ? '⚠️ Slipped (Undo)' : '🛡️ Clean'}
-                    </button>
-                    <button type="button" onclick="deleteAdHocChecklistItem('${dateStr}', '${item.id}')" class="btn-icon-delete" title="Delete quick check">✕</button>
-                </div>
-            `;
-        } else {
-            row.innerHTML = `
-                <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                    <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                        ${isDone ? 'checked' : ''}
-                        onchange="toggleAdHocChecklistItem('${dateStr}', '${item.id}')">
-                    <div style="min-width:0;">
-                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                            <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                            ${weightHtml}
-                            <span class="pack-rule-badge">⚡ Quick Check</span>
-                            ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                        </div>
-                        ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                    </div>
-                </label>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="deleteAdHocChecklistItem('${dateStr}', '${item.id}')" class="btn-icon-delete" title="Delete quick check">✕</button>
-                </div>
-            `;
-        }
-        chkSection.appendChild(row);
-    });
-
-    // 2b. Active Checklist Packs (respecting per-item schedules)
+    // 2b. Active Checklist Packs (Recursive)
     activePacks.forEach(pack => {
-        getActiveItemsForPackOnDate(pack, dateStr).forEach(item => {
-            const kind = getItemKind(item);
-            const isSlipped = kind === 'avoid' && Array.isArray(item.slippedDates) && item.slippedDates.includes(dateStr);
-            const isDone = kind === 'do' && Array.isArray(item.completedDates) && item.completedDates.includes(dateStr);
-            const isCounted = isChecklistItemCountedInDiscipline(item);
-            const weightHtml = renderWeightPillHtml(getItemWeight(item));
-            const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'pack', pack, item }, dateStr), kind, getItemWeight(item));
-            const slipNote = (item.slipNotes && item.slipNotes[dateStr]) ? item.slipNotes[dateStr] : '';
-
-            const row = document.createElement('div');
-            row.className = `checklist-item-row ${kind === 'avoid' ? (isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean') : (isDone ? 'is-done' : '')}`;
-
-            if (kind === 'avoid') {
-                row.innerHTML = `
-                    <div style="min-width:0; flex:1;">
-                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                            <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
-                            <span class="avoid-badge ${isSlipped ? 'is-slipped' : ''}">${isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                            <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                            ${weightHtml}
-                            ${streakHtml}
-                            <span class="pack-rule-badge">📋 ${escapeHtml(pack.name)}</span>
-                            ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                        </div>
-                        ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                        ${isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                    </div>
-                    <button type="button" onclick="togglePackAvoidSlip('${pack.id}', '${item.id}', '${dateStr}')" class="avoid-toggle-btn ${isSlipped ? 'is-slipped' : ''}">
-                        ${isSlipped ? '⚠️ Slipped (Undo)' : '🛡️ Clean'}
-                    </button>
-                `;
-            } else {
-                row.innerHTML = `
-                    <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${isDone ? 'checked' : ''}
-                            onchange="togglePackChecklistItem('${pack.id}', '${item.id}', '${dateStr}')">
-                        <div style="min-width:0;">
-                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
-                                <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                                ${weightHtml}
-                                ${streakHtml}
-                                <span class="pack-rule-badge">📋 ${escapeHtml(pack.name)}</span>
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                        </div>
-                    </label>
-                `;
-            }
-            chkSection.appendChild(row);
-        });
+        const activeRoots = getActiveItemsForPackOnDate(pack, dateStr);
+        if (activeRoots.length === 0) return;
+        const packEvals = activeRoots.map(it => evaluateChecklistTreeNode(it, {
+            mode: 'dated',
+            dateStr,
+            pack,
+            parentCounted: true,
+            inheritedSchedule: pack.schedule
+        }));
+        const grp = document.createElement('div');
+        grp.className = 'stack-sm';
+        grp.innerHTML = `
+            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0; text-transform:uppercase; letter-spacing:0.04em;">
+                <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
+                <span>📋 ${escapeHtml(pack.name)}</span>
+            </div>
+            ${renderLiveChecklistTreeHtml(packEvals, {
+                layer: 'pack',
+                refA: pack.id,
+                refB: '',
+                dateStr,
+                scopeKey: `insp:pack:${pack.id}:${dateStr}`,
+                pack,
+                inheritedSchedule: pack.schedule,
+                showAddSub: true,
+                showEdit: false,
+                showDelete: false
+            }, 0)}
+        `;
+        chkSection.appendChild(grp);
     });
 
-    // 2c. Template Block Checklists
+    // 2c. Template Block Checklists (Recursive)
     blocks.forEach(b => {
+        if (!b.checklist || b.checklist.length === 0) return;
         const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
-        (b.checklist || []).forEach(chk => {
-            const kind = getItemKind(chk);
-            const isSlipped = kind === 'avoid' && Array.isArray(chk.slippedDates) && chk.slippedDates.includes(dateStr);
-            const isDone = kind === 'do' && Array.isArray(chk.completedDates) && chk.completedDates.includes(dateStr);
-            const isCounted = isChecklistItemCountedInDiscipline(chk);
-            const weightHtml = renderWeightPillHtml(getItemWeight(chk));
-            const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'template', tplId: tpl.id, item: chk }, dateStr), kind, getItemWeight(chk));
-            const slipNote = (chk.slipNotes && chk.slipNotes[dateStr]) ? chk.slipNotes[dateStr] : '';
-
-            const row = document.createElement('div');
-            row.className = `checklist-item-row ${kind === 'avoid' ? (isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean') : (isDone ? 'is-done' : '')}`;
-
-            if (kind === 'avoid') {
-                row.innerHTML = `
-                    <div style="min-width:0; flex:1;">
-                        <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                            <span class="avoid-badge ${isSlipped ? 'is-slipped' : ''}">${isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                            <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                            ${weightHtml}
-                            ${streakHtml}
-                            ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                        </div>
-                        <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.1rem;">
-                            <span class="font-mono">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span> • ${escapeHtml(b.label)} (${escapeHtml(cat.name)})
-                        </div>
-                        ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                        ${isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                    </div>
-                    <button type="button" onclick="toggleBlockAvoidSlip('${tpl.id}', '${b.id}', '${chk.id}', '${dateStr}')" class="avoid-toggle-btn ${isSlipped ? 'is-slipped' : ''}">
-                        ${isSlipped ? '⚠️ Slipped (Undo)' : '🛡️ Clean'}
-                    </button>
-                `;
-            } else {
-                row.innerHTML = `
-                    <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${isDone ? 'checked' : ''}
-                            onchange="toggleChecklistItemToday('${tpl.id}', '${b.id}', '${chk.id}', '${dateStr}')">
-                        <div style="min-width:0;">
-                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                ${weightHtml}
-                                ${streakHtml}
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            <div style="font-size:0.74rem; color:var(--text-muted); margin-top:0.1rem;">
-                                <span class="font-mono">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span> • ${escapeHtml(b.label)} (${escapeHtml(cat.name)})
-                            </div>
-                            ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                        </div>
-                    </label>
-                `;
-            }
-            chkSection.appendChild(row);
-        });
+        const blockEvals = b.checklist.map(chk => evaluateChecklistTreeNode(chk, {
+            mode: 'dated',
+            dateStr,
+            parentCounted: true
+        }));
+        const grp = document.createElement('div');
+        grp.className = 'stack-sm';
+        grp.innerHTML = `
+            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0;">
+                <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
+                <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span>
+                <span>${escapeHtml(b.label)} (${escapeHtml(cat.name)})</span>
+            </div>
+            ${renderLiveChecklistTreeHtml(blockEvals, {
+                layer: 'template',
+                refA: tpl.id,
+                refB: b.id,
+                dateStr,
+                scopeKey: `insp:tpl:${tpl.id}:${b.id}:${dateStr}`,
+                tplId: tpl.id,
+                showAddSub: true,
+                showEdit: false,
+                showDelete: false
+            }, 0)}
+        `;
+        chkSection.appendChild(grp);
     });
 
     if (allDayChecks.length === 0) {
@@ -2340,7 +2750,7 @@ function updateBlockSplitMath() {
 }
 
 // ==========================================================================
-// UNIFIED 4-LAYER CHECKLIST RENDERERS (DUE TASKS + QUICK + PACKS + TEMPLATES)
+// UNIFIED 4-LAYER RECURSIVE CHECKLIST RENDERERS (TODAY & FULL MODAL)
 // ==========================================================================
 
 function renderBlockDraftChecklist() {
@@ -2349,42 +2759,42 @@ function renderBlockDraftChecklist() {
     container.innerHTML = '';
 
     if (currentBlockDraftChecklist && currentBlockDraftChecklist.length > 0) {
-        currentBlockDraftChecklist.forEach((item, idx) => {
-            const isCounted = item.countInDiscipline !== false;
-            const kind = getItemKind(item);
-            const kindBadge = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
-            const weightHtml = renderWeightPillHtml(getItemWeight(item));
-
-            const div = document.createElement('div');
-            div.className = 'template-block-row sortable-item';
-            div.dataset.id = item.id;
-            div.innerHTML = `
-                <div style="display:flex; align-items:center; gap:0.45rem; min-width:0;">
-                    <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-                    <div style="min-width:0;">
-                        <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap; font-weight:700; color:#fff; font-size:0.8rem;">
-                            <span><span class="sortable-index">${idx + 1}.</span>${escapeHtml(item.title)}</span>
-                            ${kindBadge}
-                            ${weightHtml}
-                        </div>
-                        ${item.description ? `<div class="desc-multiline" style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(item.description)}</div>` : ''}
-                    </div>
-                </div>
-                <div class="btn-row">
-                    <button type="button" onclick="toggleDraftChecklistDiscipline('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this checklist item counts toward Discipline Score">
-                        ${isCounted ? '🎯' : '○ Off'}
-                    </button>
-                    <button type="button" onclick="openChecklistEntryBox('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                    <button type="button" onclick="deleteDraftChecklistItem('${item.id}')" class="btn-icon-delete">✕</button>
-                </div>
-            `;
-            container.appendChild(div);
-        });
+        container.innerHTML = renderDraftChecklistTreeHtml(currentBlockDraftChecklist, {
+            onAddSub: 'openChecklistEntryBoxForParent',
+            onToggleDisc: 'toggleDraftChecklistDiscipline',
+            onEdit: 'openChecklistEntryBox',
+            onDelete: 'deleteDraftChecklistItem',
+            showSchedule: false
+        }, 0);
     }
 
     if (typeof updateChecklistClipboardUI === 'function') {
         updateChecklistClipboardUI();
     }
+}
+
+// Prioritizes slipped, incomplete, clean-avoid, then auto-collapsed completed parents on compact Today cards
+function selectVisibleCardRootNodes(rootEvals, maxVisible = 4) {
+    const slipped = rootEvals.filter(ev => ev.isSlipped);
+    const incomplete = rootEvals.filter(ev => !ev.isSlipped && !ev.isDone);
+    const cleanAvoidLeaves = rootEvals.filter(ev => !ev.isSlipped && ev.isLeaf && ev.kind === 'avoid');
+    const doneParents = rootEvals.filter(ev => !ev.isSlipped && !ev.isLeaf && ev.isDone);
+    const doneFlatDoCount = rootEvals.filter(ev => ev.isLeaf && ev.kind === 'do' && ev.isDone).length;
+
+    const actionable = [...slipped, ...incomplete, ...cleanAvoidLeaves];
+    const allCardComplete = actionable.length === 0;
+
+    // When some items are still pending, also keep completed parents visible (auto-collapsed) up to maxVisible
+    const displayQueue = allCardComplete ? [] : [...actionable, ...doneParents];
+    const visibleRoots = displayQueue.slice(0, maxVisible);
+    const hiddenCount = Math.max(0, displayQueue.length - visibleRoots.length);
+
+    return {
+        visibleRoots,
+        hiddenCount,
+        doneFlatDoCount,
+        allCardComplete
+    };
 }
 
 function renderTodayChecklists() {
@@ -2418,7 +2828,7 @@ function renderTodayChecklists() {
     const activePacks = getActivePacksForDate(viewDateStr);
     const skippedPacks = getSkippedPacksForDate(viewDateStr);
 
-    // Aggregate totals across all 4 layers
+    // Aggregate leaf-only totals across all 4 layers
     const allChecks = getAllChecklistsForDate(viewDateStr);
     const totalItems = allChecks.length;
     const completedItems = allChecks.filter(x => x.isDone).length;
@@ -2445,11 +2855,21 @@ function renderTodayChecklists() {
     let cardsRendered = 0;
 
     // ------------------------------------------------------------------
-    // LAYER 0: AUTO-SURFACED DUE & OVERDUE ACTION TASKS
+    // LAYER 0: AUTO-SURFACED DUE & OVERDUE ACTION TASKS (RECURSIVE)
     // ------------------------------------------------------------------
     if (dueActionTasks.length > 0) {
         cardsRendered++;
-        const doneDue = dueActionTasks.filter(x => x.isDone).length;
+        let totalTaskLeaves = 0;
+        let doneTaskLeaves = 0;
+        dueActionTasks.forEach(entry => {
+            if (entry.evalNode) {
+                totalTaskLeaves += entry.evalNode.totalLeaves;
+                doneTaskLeaves += entry.evalNode.doneLeaves;
+            } else {
+                totalTaskLeaves += 1;
+                if (entry.isDone) doneTaskLeaves += 1;
+            }
+        });
 
         const box = document.createElement('div');
         box.className = 'checklist-cat-box';
@@ -2457,38 +2877,9 @@ function renderTodayChecklists() {
         box.style.borderColor = 'rgba(244, 63, 94, 0.58)';
         box.style.backgroundColor = 'rgba(244, 63, 94, 0.08)';
 
-        const itemsHtml = dueActionTasks.map(entry => {
-            const t = entry.task;
-            const cat = appData.categories.find(c => c.id === t.categoryId) || { name: 'Task', color: '#f43f5e' };
-            const weightHtml = renderWeightPillHtml(getItemWeight(t));
-            const statusPill = entry.isDone
-                ? `<span class="avoid-badge">✓ Done</span>`
-                : (entry.isOverdue
-                    ? `<span class="urgency-pill day">Overdue (${escapeHtml(entry.deadlineKey)})</span>`
-                    : `<span class="urgency-pill day">Due Today</span>`);
-
-            return `
-                <div class="checklist-item-row ${entry.isDone ? 'is-done' : ''}">
-                    <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${entry.isDone ? 'checked' : ''}
-                            onchange="toggleActionTaskFromChecklist('${t.id}', '${viewDateStr}')">
-                        <div style="min-width:0;">
-                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
-                                <span class="checklist-item-title">${escapeHtml(t.title || t.text)}</span>
-                                ${statusPill}
-                                ${weightHtml}
-                            </div>
-                            ${t.description ? `<div class="checklist-item-desc">${escapeHtml(t.description)}</div>` : ''}
-                        </div>
-                    </label>
-                    <div class="btn-row" style="flex-shrink:0;">
-                        <button type="button" onclick="jumpToEditActionTask('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                    </div>
-                </div>
-            `;
-        }).join('');
+        const itemsHtml = dueActionTasks
+            .map(entry => renderActionTaskTreeRowHtml(entry, viewDateStr, `today:${viewDateStr}`, true))
+            .join('');
 
         box.innerHTML = `
             <div class="checklist-cat-header">
@@ -2501,7 +2892,7 @@ function renderTodayChecklists() {
                     <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Synced with Tasks tab • Deadlines ≤ ${escapeHtml(viewDateStr)}</div>
                 </div>
                 <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
-                    ${doneDue}/${dueActionTasks.length}
+                    ${doneTaskLeaves}/${totalTaskLeaves}
                 </span>
             </div>
             <div class="stack-sm">
@@ -2512,11 +2903,17 @@ function renderTodayChecklists() {
     }
 
     // ------------------------------------------------------------------
-    // LAYER 1: ON-THE-GO QUICK CHECKS CARD (pinned to viewDateStr)
+    // LAYER 1: ON-THE-GO QUICK CHECKS CARD (RECURSIVE)
     // ------------------------------------------------------------------
     if (adHocItems.length > 0) {
         cardsRendered++;
-        const doneAdHoc = adHocItems.filter(it => (getItemKind(it) === 'avoid' ? !it.slipped : it.done)).length;
+        const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, {
+            mode: 'boolean',
+            dateStr: viewDateStr,
+            parentCounted: true
+        }));
+        const totalAdHocLeaves = adHocEvals.reduce((s, e) => s + e.totalLeaves, 0);
+        const doneAdHocLeaves = adHocEvals.reduce((s, e) => s + e.doneLeaves, 0);
 
         const box = document.createElement('div');
         box.className = 'checklist-cat-box';
@@ -2524,62 +2921,17 @@ function renderTodayChecklists() {
         box.style.borderColor = 'rgba(34, 211, 238, 0.55)';
         box.style.backgroundColor = 'rgba(34, 211, 238, 0.08)';
 
-        const itemsHtml = adHocItems.map(item => {
-            const kind = getItemKind(item);
-            const isSlipped = kind === 'avoid' && Boolean(item.slipped);
-            const isDone = kind === 'do' && Boolean(item.done);
-            const isCounted = item.countInDiscipline !== false;
-            const weightHtml = renderWeightPillHtml(getItemWeight(item));
-
-            if (kind === 'avoid') {
-                return `
-                    <div class="checklist-item-row ${isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean'}">
-                        <div style="min-width:0; flex:1;">
-                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                <span class="avoid-badge ${isSlipped ? 'is-slipped' : ''}">${isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                                <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                                ${weightHtml}
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                            ${isSlipped && item.slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(item.slipNote)}</div>` : ''}
-                        </div>
-                        <div class="btn-row" style="flex-shrink:0;">
-                            <button type="button" onclick="toggleAdHocAvoidSlip('${viewDateStr}', '${item.id}')" class="avoid-toggle-btn ${isSlipped ? 'is-slipped' : ''}">
-                                ${isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
-                            </button>
-                            <button type="button" onclick="editAdHocChecklistItem('${viewDateStr}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                            <button type="button" onclick="deleteAdHocChecklistItem('${viewDateStr}', '${item.id}')" class="btn-icon-delete">✕</button>
-                        </div>
-                    </div>
-                `;
-            }
-
-            return `
-                <div class="checklist-item-row ${isDone ? 'is-done' : ''}">
-                    <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${isDone ? 'checked' : ''}
-                            onchange="toggleAdHocChecklistItem('${viewDateStr}', '${item.id}')">
-                        <div style="min-width:0;">
-                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
-                                <span class="checklist-item-title">${escapeHtml(item.title)}</span>
-                                ${weightHtml}
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${item.description ? `<div class="checklist-item-desc">${escapeHtml(item.description)}</div>` : ''}
-                        </div>
-                    </label>
-                    <div class="btn-row" style="flex-shrink:0;">
-                        <button type="button" onclick="toggleAdHocItemDiscipline('${viewDateStr}', '${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle Discipline scoring">
-                            ${isCounted ? '🎯' : '○'}
-                        </button>
-                        <button type="button" onclick="editAdHocChecklistItem('${viewDateStr}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                        <button type="button" onclick="deleteAdHocChecklistItem('${viewDateStr}', '${item.id}')" class="btn-icon-delete">✕</button>
-                    </div>
-                </div>
-            `;
-        }).join('');
+        const itemsHtml = renderLiveChecklistTreeHtml(adHocEvals, {
+            layer: 'adhoc',
+            refA: viewDateStr,
+            refB: '',
+            dateStr: viewDateStr,
+            scopeKey: `today:adhoc:${viewDateStr}`,
+            showAddSub: true,
+            showEdit: true,
+            showDelete: true,
+            showAdHocDiscToggle: true
+        }, 0);
 
         box.innerHTML = `
             <div class="checklist-cat-header">
@@ -2592,7 +2944,7 @@ function renderTodayChecklists() {
                     <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Pinned to ${escapeHtml(viewDateStr)}</div>
                 </div>
                 <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
-                    ${doneAdHoc}/${adHocItems.length}
+                    ${doneAdHocLeaves}/${totalAdHocLeaves}
                 </span>
             </div>
             <div class="stack-sm">
@@ -2603,33 +2955,24 @@ function renderTodayChecklists() {
     }
 
     // ------------------------------------------------------------------
-    // LAYER 2: INDEPENDENT CHECKLIST PACKS ACTIVE ON viewDateStr
+    // LAYER 2: INDEPENDENT CHECKLIST PACKS ACTIVE ON viewDateStr (RECURSIVE)
     // ------------------------------------------------------------------
     activePacks.forEach(pack => {
-        const activeItems = getActiveItemsForPackOnDate(pack, viewDateStr);
-        if (activeItems.length === 0) return;
+        const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
+        if (activeRoots.length === 0) return;
         cardsRendered++;
 
-        const entries = activeItems.map(chk => {
-            const kind = getItemKind(chk);
-            const isSlipped = kind === 'avoid' && Array.isArray(chk.slippedDates) && chk.slippedDates.includes(viewDateStr);
-            const isDone = kind === 'avoid'
-                ? !isSlipped
-                : (Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr));
-            return { chk, kind, isDone, isSlipped };
-        });
+        const rootEvals = activeRoots.map(chk => evaluateChecklistTreeNode(chk, {
+            mode: 'dated',
+            dateStr: viewDateStr,
+            pack,
+            parentCounted: true,
+            inheritedSchedule: pack.schedule
+        }));
 
-        // Show pending Do items + all Avoid guardrails (slipped first) so guardrails stay actionable
-        const actionableEntries = [
-            ...entries.filter(e => e.kind === 'avoid' && e.isSlipped),
-            ...entries.filter(e => e.kind === 'do' && !e.isDone),
-            ...entries.filter(e => e.kind === 'avoid' && !e.isSlipped)
-        ];
-
-        const doneCount = entries.filter(e => e.isDone).length;
-        const completedDoCount = entries.filter(e => e.kind === 'do' && e.isDone).length;
-        const visibleEntries = actionableEntries.slice(0, MAX_CARD_VISIBLE);
-        const hiddenActionableCount = Math.max(0, actionableEntries.length - visibleEntries.length);
+        const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+        const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+        const { visibleRoots, hiddenCount, doneFlatDoCount, allCardComplete } = selectVisibleCardRootNodes(rootEvals, MAX_CARD_VISIBLE);
 
         const packColor = pack.color || '#10b981';
         const isPinned = isPackPinnedOnDate(pack, viewDateStr);
@@ -2642,82 +2985,36 @@ function renderTodayChecklists() {
         box.style.backgroundColor = `${packColor}16`;
 
         let bodyHtml = '';
-        if (actionableEntries.length === 0) {
-            bodyHtml = `<div class="checklist-done-banner">✅ All ${entries.length} checks done!</div>`;
+        if (allCardComplete) {
+            bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
         } else {
-            bodyHtml = visibleEntries.map(entry => {
-                const chk = entry.chk;
-                const isCounted = isChecklistItemCountedInDiscipline(chk);
-                const weightHtml = renderWeightPillHtml(getItemWeight(chk));
-                const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'pack', pack, item: chk }, viewDateStr), entry.kind, getItemWeight(chk));
-                const customSchBadge = (chk.schedule && chk.schedule.type)
-                    ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(chk.schedule))}</span>`
-                    : '';
-
-                if (entry.kind === 'avoid') {
-                    const slipNote = (chk.slipNotes && chk.slipNotes[viewDateStr]) ? chk.slipNotes[viewDateStr] : '';
-                    return `
-                        <div class="checklist-item-row ${entry.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean'}">
-                            <div style="min-width:0; flex:1;">
-                                <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                    <span class="avoid-badge ${entry.isSlipped ? 'is-slipped' : ''}">${entry.isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                                    <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                    ${weightHtml}
-                                    ${streakHtml}
-                                    ${customSchBadge}
-                                    ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                                </div>
-                                ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                                ${entry.isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                            </div>
-                            <div class="btn-row" style="flex-shrink:0;">
-                                <button type="button" onclick="togglePackAvoidSlip('${pack.id}', '${chk.id}', '${viewDateStr}')" class="avoid-toggle-btn ${entry.isSlipped ? 'is-slipped' : ''}" title="Tap to record a slip or undo">
-                                    ${entry.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
-                                </button>
-                                <button onclick="jumpToEditPackItem('${pack.id}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                            </div>
-                        </div>
-                    `;
-                }
-
-                return `
-                    <div class="checklist-item-row">
-                        <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
-                            <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                                onchange="togglePackChecklistItem('${pack.id}', '${chk.id}', '${viewDateStr}')">
-                            <div style="min-width:0;">
-                                <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                    <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                    ${weightHtml}
-                                    ${streakHtml}
-                                    ${customSchBadge}
-                                    ${!isCounted ? '<span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>' : ''}
-                                </div>
-                                ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                            </div>
-                        </label>
-                        <div class="btn-row" style="flex-shrink:0;">
-                            <button onclick="jumpToEditPackItem('${pack.id}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                            <button onclick="deletePackItemFromToday('${pack.id}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                        </div>
-                    </div>
-                `;
-            }).join('');
+            bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
+                layer: 'pack',
+                refA: pack.id,
+                refB: '',
+                dateStr: viewDateStr,
+                scopeKey: `today:pack:${pack.id}:${viewDateStr}`,
+                pack,
+                inheritedSchedule: pack.schedule,
+                showAddSub: true,
+                showEdit: true,
+                showDelete: true
+            }, 0);
         }
 
-        let footerText = `View all & reorder (${entries.length})`;
-        if (hiddenActionableCount > 0 && completedDoCount > 0) {
-            footerText = `View all ${entries.length} items (+${hiddenActionableCount} more, ${completedDoCount} done)`;
-        } else if (hiddenActionableCount > 0) {
-            footerText = `View all ${entries.length} items (+${hiddenActionableCount} more)`;
-        } else if (completedDoCount > 0) {
-            footerText = `View all ${entries.length} items (${completedDoCount} completed)`;
+        let footerText = `View all & reorder (${totalLeafCount})`;
+        if (hiddenCount > 0 && doneFlatDoCount > 0) {
+            footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more, ${doneFlatDoCount} done)`;
+        } else if (hiddenCount > 0) {
+            footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more)`;
+        } else if (doneFlatDoCount > 0) {
+            footerText = `View all ${totalLeafCount} checks (${doneFlatDoCount} completed)`;
         }
 
-        const showFooterBtn = hiddenActionableCount > 0 || completedDoCount > 0 || entries.length > 1;
-        const totalInPack = (pack.items || []).length;
-        const activeSubNote = totalInPack > entries.length
-            ? `${entries.length} of ${totalInPack} items active today`
+        const showFooterBtn = hiddenCount > 0 || doneFlatDoCount > 0 || rootEvals.length > 1 || allCardComplete;
+        const totalInPack = countTreeLeaves(pack.items || []);
+        const activeSubNote = totalInPack > totalLeafCount
+            ? `${totalLeafCount} of ${totalInPack} checks active today`
             : 'Independent Pack';
 
         box.innerHTML = `
@@ -2736,7 +3033,7 @@ function renderTodayChecklists() {
                 <button type="button" onclick="openPackChecklistModal('${pack.id}')"
                     title="Open full checklist"
                     class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
-                    ${doneCount}/${entries.length}
+                    ${doneLeafCount}/${totalLeafCount}
                 </button>
             </div>
             <div class="stack-sm">
@@ -2753,7 +3050,7 @@ function renderTodayChecklists() {
     });
 
     // ------------------------------------------------------------------
-    // LAYER 3: TEMPLATE BLOCK CHECKLISTS
+    // LAYER 3: TEMPLATE BLOCK CHECKLISTS (RECURSIVE)
     // ------------------------------------------------------------------
     if (tpl) {
         const currentMinutes = now.getHours() * 60 + now.getMinutes();
@@ -2776,25 +3073,15 @@ function renderTodayChecklists() {
                 color: '#6366f1'
             };
 
-            const entries = block.checklist.map(chk => {
-                const kind = getItemKind(chk);
-                const isSlipped = kind === 'avoid' && Array.isArray(chk.slippedDates) && chk.slippedDates.includes(viewDateStr);
-                const isDone = kind === 'avoid'
-                    ? !isSlipped
-                    : (Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr));
-                return { tplId: tpl.id, blockId: block.id, chk, kind, isDone, isSlipped };
-            });
+            const rootEvals = block.checklist.map(chk => evaluateChecklistTreeNode(chk, {
+                mode: 'dated',
+                dateStr: viewDateStr,
+                parentCounted: true
+            }));
 
-            const actionableEntries = [
-                ...entries.filter(e => e.kind === 'avoid' && e.isSlipped),
-                ...entries.filter(e => e.kind === 'do' && !e.isDone),
-                ...entries.filter(e => e.kind === 'avoid' && !e.isSlipped)
-            ];
-
-            const doneCount = entries.filter(e => e.isDone).length;
-            const completedDoCount = entries.filter(e => e.kind === 'do' && e.isDone).length;
-            const visibleEntries = actionableEntries.slice(0, MAX_CARD_VISIBLE);
-            const hiddenActionableCount = Math.max(0, actionableEntries.length - visibleEntries.length);
+            const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+            const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+            const { visibleRoots, hiddenCount, doneFlatDoCount, allCardComplete } = selectVisibleCardRootNodes(rootEvals, MAX_CARD_VISIBLE);
 
             const box = document.createElement('div');
             box.className = `checklist-cat-box ${isActive ? 'live' : ''}`;
@@ -2805,74 +3092,32 @@ function renderTodayChecklists() {
             }
 
             let bodyHtml = '';
-            if (actionableEntries.length === 0) {
-                bodyHtml = `<div class="checklist-done-banner">✅ All ${entries.length} checks done!</div>`;
+            if (allCardComplete) {
+                bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
             } else {
-                bodyHtml = visibleEntries.map(entry => {
-                    const chk = entry.chk;
-                    const isCounted = isChecklistItemCountedInDiscipline(chk);
-                    const weightHtml = renderWeightPillHtml(getItemWeight(chk));
-                    const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'template', tplId: tpl.id, item: chk }, viewDateStr), entry.kind, getItemWeight(chk));
-
-                    if (entry.kind === 'avoid') {
-                        const slipNote = (chk.slipNotes && chk.slipNotes[viewDateStr]) ? chk.slipNotes[viewDateStr] : '';
-                        return `
-                            <div class="checklist-item-row ${entry.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean'}">
-                                <div style="min-width:0; flex:1;">
-                                    <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                        <span class="avoid-badge ${entry.isSlipped ? 'is-slipped' : ''}">${entry.isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                                        <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                        ${weightHtml}
-                                        ${streakHtml}
-                                        ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                                    </div>
-                                    ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                                    ${entry.isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                                </div>
-                                <div class="btn-row" style="flex-shrink:0;">
-                                    <button type="button" onclick="toggleBlockAvoidSlip('${entry.tplId}', '${entry.blockId}', '${chk.id}', '${viewDateStr}')" class="avoid-toggle-btn ${entry.isSlipped ? 'is-slipped' : ''}">
-                                        ${entry.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
-                                    </button>
-                                    <button onclick="jumpToEditChecklistItem('${entry.tplId}', '${entry.blockId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                                </div>
-                            </div>
-                        `;
-                    }
-
-                    return `
-                        <div class="checklist-item-row">
-                            <label style="display:flex; align-items:flex-start; gap:0.6rem; cursor:pointer; min-width:0; flex:1;">
-                                <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                                    onchange="toggleChecklistItemToday('${entry.tplId}', '${entry.blockId}', '${chk.id}', '${viewDateStr}')">
-                                <div style="min-width:0;">
-                                    <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                        <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                        ${weightHtml}
-                                        ${streakHtml}
-                                        ${!isCounted ? '<span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>' : ''}
-                                    </div>
-                                    ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                                </div>
-                            </label>
-                            <div class="btn-row" style="flex-shrink:0;">
-                                <button onclick="jumpToEditChecklistItem('${entry.tplId}', '${entry.blockId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                                <button onclick="deleteChecklistItemFromToday('${entry.tplId}', '${entry.blockId}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                            </div>
-                        </div>
-                    `;
-                }).join('');
+                bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
+                    layer: 'template',
+                    refA: tpl.id,
+                    refB: block.id,
+                    dateStr: viewDateStr,
+                    scopeKey: `today:tpl:${tpl.id}:${block.id}:${viewDateStr}`,
+                    tplId: tpl.id,
+                    showAddSub: true,
+                    showEdit: true,
+                    showDelete: true
+                }, 0);
             }
 
-            let footerText = `View all & reorder (${entries.length})`;
-            if (hiddenActionableCount > 0 && completedDoCount > 0) {
-                footerText = `View all ${entries.length} items (+${hiddenActionableCount} more, ${completedDoCount} done)`;
-            } else if (hiddenActionableCount > 0) {
-                footerText = `View all ${entries.length} items (+${hiddenActionableCount} more)`;
-            } else if (completedDoCount > 0) {
-                footerText = `View all ${entries.length} items (${completedDoCount} completed)`;
+            let footerText = `View all & reorder (${totalLeafCount})`;
+            if (hiddenCount > 0 && doneFlatDoCount > 0) {
+                footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more, ${doneFlatDoCount} done)`;
+            } else if (hiddenCount > 0) {
+                footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more)`;
+            } else if (doneFlatDoCount > 0) {
+                footerText = `View all ${totalLeafCount} checks (${doneFlatDoCount} completed)`;
             }
 
-            const showFooterBtn = hiddenActionableCount > 0 || completedDoCount > 0 || entries.length > 1;
+            const showFooterBtn = hiddenCount > 0 || doneFlatDoCount > 0 || rootEvals.length > 1 || allCardComplete;
 
             box.innerHTML = `
                 <div class="checklist-cat-header">
@@ -2888,7 +3133,7 @@ function renderTodayChecklists() {
                     <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')"
                         title="Open full checklist"
                         class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
-                        ${doneCount}/${entries.length}
+                        ${doneLeafCount}/${totalLeafCount}
                     </button>
                 </div>
                 <div class="stack-sm">
@@ -2942,23 +3187,24 @@ function renderBlockChecklistModalContent() {
             return;
         }
 
-        const checklist = getActiveItemsForPackOnDate(pack, viewDateStr);
-        const allWithStatus = checklist.map((chk, idx) => {
-            const kind = getItemKind(chk);
-            const isSlipped = kind === 'avoid' && Array.isArray(chk.slippedDates) && chk.slippedDates.includes(viewDateStr);
-            const isDone = kind === 'avoid'
-                ? !isSlipped
-                : (Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr));
-            return { chk, originalIdx: idx, kind, isDone, isSlipped };
-        });
+        const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
+        const rootEvals = activeRoots.map(chk => evaluateChecklistTreeNode(chk, {
+            mode: 'dated',
+            dateStr: viewDateStr,
+            pack,
+            parentCounted: true,
+            inheritedSchedule: pack.schedule
+        }));
 
-        const pendingCount = allWithStatus.filter(x => !x.isDone).length;
-        const doneCount = allWithStatus.length - pendingCount;
+        const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+        const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+        const pendingRootsCount = rootEvals.filter(e => !e.isDone || e.isSlipped).length;
+        const doneRootsCount = rootEvals.length - pendingRootsCount;
 
         document.getElementById('chkModalDot').style.backgroundColor = pack.color || '#10b981';
         document.getElementById('chkModalTitle').innerText = `📋 ${pack.name}`;
         document.getElementById('chkModalSub').innerText = `${formatPackScheduleSummary(pack)} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
-        document.getElementById('chkModalProgressBadge').innerText = `${doneCount} / ${allWithStatus.length} Done`;
+        document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
 
         const livePill = document.getElementById('chkModalLivePill');
         if (livePill) livePill.classList.add('hidden');
@@ -2967,23 +3213,21 @@ function renderBlockChecklistModalContent() {
         const pendingBtn = document.getElementById('chkFilterPendingBtn');
         const doneBtn = document.getElementById('chkFilterDoneBtn');
 
-        allBtn.innerText = `All (${allWithStatus.length})`;
-        pendingBtn.innerText = `Pending (${pendingCount})`;
-        doneBtn.innerText = `Done (${doneCount})`;
+        allBtn.innerText = `All (${rootEvals.length})`;
+        pendingBtn.innerText = `Pending (${pendingRootsCount})`;
+        doneBtn.innerText = `Done (${doneRootsCount})`;
 
         allBtn.classList.toggle('active', filter === 'all');
         pendingBtn.classList.toggle('active', filter === 'pending');
         doneBtn.classList.toggle('active', filter === 'done');
 
-        const filtered = allWithStatus.filter(item => {
-            if (filter === 'pending') return !item.isDone;
-            if (filter === 'done') return item.isDone;
+        const filtered = rootEvals.filter(ev => {
+            if (filter === 'pending') return !ev.isDone || ev.isSlipped;
+            if (filter === 'done') return ev.isDone && !ev.isSlipped;
             return true;
         });
 
         const listEl = document.getElementById('modalChecklistItemsList');
-        listEl.innerHTML = '';
-
         if (filtered.length === 0) {
             const emptyMsg = filter === 'pending'
                 ? '🎉 No pending or slipped items in this pack!'
@@ -2994,74 +3238,20 @@ function renderBlockChecklistModalContent() {
             return;
         }
 
-        filtered.forEach((item, displayIdx) => {
-            const chk = item.chk;
-            const isCounted = isChecklistItemCountedInDiscipline(chk);
-            const weightHtml = renderWeightPillHtml(getItemWeight(chk));
-            const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'pack', pack, item: chk }, viewDateStr), item.kind, getItemWeight(chk));
-            const customSchBadge = (chk.schedule && chk.schedule.type)
-                ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(chk.schedule))}</span>`
-                : '';
-
-            const row = document.createElement('div');
-            row.className = `checklist-item-row sortable-item ${item.kind === 'avoid' ? (item.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean') : (item.isDone ? 'is-done' : '')}`;
-            row.dataset.id = chk.id;
-
-            if (item.kind === 'avoid') {
-                const slipNote = (chk.slipNotes && chk.slipNotes[viewDateStr]) ? chk.slipNotes[viewDateStr] : '';
-                row.innerHTML = `
-                    <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
-                        <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
-                        <div style="min-width:0; flex:1;">
-                            <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                <span class="sortable-index">${displayIdx + 1}.</span>
-                                <span class="avoid-badge ${item.isSlipped ? 'is-slipped' : ''}">${item.isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                                <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                                ${weightHtml}
-                                ${streakHtml}
-                                ${customSchBadge}
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                            ${item.isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                        </div>
-                    </div>
-                    <div class="btn-row" style="flex-shrink:0;">
-                        <button type="button" onclick="togglePackAvoidSlip('${packId}', '${chk.id}', '${viewDateStr}')" class="avoid-toggle-btn ${item.isSlipped ? 'is-slipped' : ''}">
-                            ${item.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
-                        </button>
-                        <button type="button" onclick="editPackItemFromModal('${packId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                        <button type="button" onclick="deletePackItemFromToday('${packId}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                    </div>
-                `;
-            } else {
-                row.innerHTML = `
-                    <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
-                        <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
-                        <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                            <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                                ${item.isDone ? 'checked' : ''}
-                                onchange="togglePackChecklistItem('${packId}', '${chk.id}', '${viewDateStr}')">
-                            <div style="min-width:0;">
-                                <div class="checklist-item-title" style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                    <span><span class="sortable-index">${displayIdx + 1}.</span>${escapeHtml(chk.title)}</span>
-                                    ${weightHtml}
-                                    ${streakHtml}
-                                    ${customSchBadge}
-                                    ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                                </div>
-                                ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                            </div>
-                        </label>
-                    </div>
-                    <div class="btn-row" style="flex-shrink:0;">
-                        <button type="button" onclick="editPackItemFromModal('${packId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                        <button type="button" onclick="deletePackItemFromToday('${packId}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                    </div>
-                `;
-            }
-            listEl.appendChild(row);
-        });
+        listEl.innerHTML = renderLiveChecklistTreeHtml(filtered, {
+            layer: 'pack',
+            refA: packId,
+            refB: '',
+            dateStr: viewDateStr,
+            scopeKey: `modal:pack:${packId}:${viewDateStr}`,
+            pack,
+            inheritedSchedule: pack.schedule,
+            showAddSub: true,
+            showEdit: true,
+            showDelete: true,
+            sortableRoots: true,
+            modalEditMode: true
+        }, 0);
         return;
     }
 
@@ -3089,22 +3279,21 @@ function renderBlockChecklistModalContent() {
     const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
     const checklist = block.checklist || [];
 
-    const allWithStatus = checklist.map((chk, idx) => {
-        const kind = getItemKind(chk);
-        const isSlipped = kind === 'avoid' && Array.isArray(chk.slippedDates) && chk.slippedDates.includes(viewDateStr);
-        const isDone = kind === 'avoid'
-            ? !isSlipped
-            : (Array.isArray(chk.completedDates) && chk.completedDates.includes(viewDateStr));
-        return { chk, originalIdx: idx, kind, isDone, isSlipped };
-    });
+    const rootEvals = checklist.map(chk => evaluateChecklistTreeNode(chk, {
+        mode: 'dated',
+        dateStr: viewDateStr,
+        parentCounted: true
+    }));
 
-    const pendingCount = allWithStatus.filter(x => !x.isDone).length;
-    const doneCount = allWithStatus.length - pendingCount;
+    const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+    const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+    const pendingRootsCount = rootEvals.filter(e => !e.isDone || e.isSlipped).length;
+    const doneRootsCount = rootEvals.length - pendingRootsCount;
 
     document.getElementById('chkModalDot').style.backgroundColor = cat.color;
     document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
     document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
-    document.getElementById('chkModalProgressBadge').innerText = `${doneCount} / ${allWithStatus.length} Done`;
+    document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
 
     const livePill = document.getElementById('chkModalLivePill');
     if (livePill) livePill.classList.toggle('hidden', !isActive);
@@ -3113,23 +3302,21 @@ function renderBlockChecklistModalContent() {
     const pendingBtn = document.getElementById('chkFilterPendingBtn');
     const doneBtn = document.getElementById('chkFilterDoneBtn');
 
-    allBtn.innerText = `All (${allWithStatus.length})`;
-    pendingBtn.innerText = `Pending (${pendingCount})`;
-    doneBtn.innerText = `Done (${doneCount})`;
+    allBtn.innerText = `All (${rootEvals.length})`;
+    pendingBtn.innerText = `Pending (${pendingRootsCount})`;
+    doneBtn.innerText = `Done (${doneRootsCount})`;
 
     allBtn.classList.toggle('active', filter === 'all');
     pendingBtn.classList.toggle('active', filter === 'pending');
     doneBtn.classList.toggle('active', filter === 'done');
 
-    const filtered = allWithStatus.filter(item => {
-        if (filter === 'pending') return !item.isDone;
-        if (filter === 'done') return item.isDone;
+    const filtered = rootEvals.filter(ev => {
+        if (filter === 'pending') return !ev.isDone || ev.isSlipped;
+        if (filter === 'done') return ev.isDone && !ev.isSlipped;
         return true;
     });
 
     const listEl = document.getElementById('modalChecklistItemsList');
-    listEl.innerHTML = '';
-
     if (filtered.length === 0) {
         const emptyMsg = filter === 'pending'
             ? '🎉 No pending or slipped items left in this block!'
@@ -3140,69 +3327,19 @@ function renderBlockChecklistModalContent() {
         return;
     }
 
-    filtered.forEach((item, displayIdx) => {
-        const chk = item.chk;
-        const isCounted = isChecklistItemCountedInDiscipline(chk);
-        const weightHtml = renderWeightPillHtml(getItemWeight(chk));
-        const streakHtml = renderStreakPillHtml(calculateItemStreak({ source: 'template', tplId, item: chk }, viewDateStr), item.kind, getItemWeight(chk));
-
-        const row = document.createElement('div');
-        row.className = `checklist-item-row sortable-item ${item.kind === 'avoid' ? (item.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean') : (item.isDone ? 'is-done' : '')}`;
-        row.dataset.id = chk.id;
-
-        if (item.kind === 'avoid') {
-            const slipNote = (chk.slipNotes && chk.slipNotes[viewDateStr]) ? chk.slipNotes[viewDateStr] : '';
-            row.innerHTML = `
-                <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
-                    <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
-                    <div style="min-width:0; flex:1;">
-                        <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                            <span class="sortable-index">${displayIdx + 1}.</span>
-                            <span class="avoid-badge ${item.isSlipped ? 'is-slipped' : ''}">${item.isSlipped ? '⚠️ Slipped' : '🛡️ Avoid'}</span>
-                            <span class="checklist-item-title">${escapeHtml(chk.title)}</span>
-                            ${weightHtml}
-                            ${streakHtml}
-                            ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                        </div>
-                        ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                        ${item.isSlipped && slipNote ? `<div class="checklist-item-desc" style="color:#fecdd3;">Note: ${escapeHtml(slipNote)}</div>` : ''}
-                    </div>
-                </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="toggleBlockAvoidSlip('${tplId}', '${blockId}', '${chk.id}', '${viewDateStr}')" class="avoid-toggle-btn ${item.isSlipped ? 'is-slipped' : ''}">
-                        ${item.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
-                    </button>
-                    <button type="button" onclick="editChecklistItemFromModal('${tplId}', '${blockId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                    <button type="button" onclick="deleteChecklistItemFromToday('${tplId}', '${blockId}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                </div>
-            `;
-        } else {
-            row.innerHTML = `
-                <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
-                    <span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>
-                    <label style="display:flex; align-items:flex-start; gap:0.55rem; cursor:pointer; min-width:0; flex:1;">
-                        <input type="checkbox" class="form-checkbox" style="margin-top:0.2rem;"
-                            ${item.isDone ? 'checked' : ''}
-                            onchange="toggleChecklistItemToday('${tplId}', '${blockId}', '${chk.id}', '${viewDateStr}')">
-                        <div style="min-width:0;">
-                            <div class="checklist-item-title" style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
-                                <span><span class="sortable-index">${displayIdx + 1}.</span>${escapeHtml(chk.title)}</span>
-                                ${weightHtml}
-                                ${streakHtml}
-                                ${!isCounted ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                            </div>
-                            ${chk.description ? `<div class="checklist-item-desc">${escapeHtml(chk.description)}</div>` : ''}
-                        </div>
-                    </label>
-                </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="editChecklistItemFromModal('${tplId}', '${blockId}', '${chk.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                    <button type="button" onclick="deleteChecklistItemFromToday('${tplId}', '${blockId}', '${chk.id}')" class="btn-icon-delete">✕</button>
-                </div>
-            `;
-        }
-        listEl.appendChild(row);
-    });
+    listEl.innerHTML = renderLiveChecklistTreeHtml(filtered, {
+        layer: 'template',
+        refA: tplId,
+        refB: blockId,
+        dateStr: viewDateStr,
+        scopeKey: `modal:tpl:${tplId}:${blockId}:${viewDateStr}`,
+        tplId,
+        showAddSub: true,
+        showEdit: true,
+        showDelete: true,
+        sortableRoots: true,
+        modalEditMode: true
+    }, 0);
 }
 
 // ==========================================================================
@@ -3262,7 +3399,6 @@ function renderLogDetailModalContent() {
         descEl.classList.add('hidden');
     }
 
-    // Visual Stacked Split Bar
     const barEl = document.getElementById('logDetailProgressBar');
     if (isPointInTime) {
         barEl.classList.add('hidden');
@@ -3278,7 +3414,6 @@ function renderLogDetailModalContent() {
         barEl.innerHTML = segsHtml + unallocSeg;
     }
 
-    // Splits List
     const listEl = document.getElementById('logDetailSplitsList');
     listEl.innerHTML = '';
 
@@ -3340,7 +3475,7 @@ function renderLogDetailModalContent() {
 }
 
 // ==========================================================================
-// FULL TEMPLATE INSPECTOR MODAL RENDERER
+// FULL TEMPLATE INSPECTOR MODAL RENDERER (TREE-AWARE)
 // ==========================================================================
 
 function renderTemplateDetailModalContent() {
@@ -3387,7 +3522,6 @@ function renderTemplateDetailModalContent() {
     document.getElementById('tplDetailSummaryBadge').innerText =
         `${formatHours(totalScheduledHrs)} planned • ${formatHours(freeHrs)} free / 24h`;
 
-    // Category Summary Pills
     const summaryEl = document.getElementById('tplDetailCatSummary');
     summaryEl.innerHTML = '';
     const catEntries = Object.entries(catTotalsMap).filter(([, hrs]) => Math.round(hrs * 60) > 0);
@@ -3401,7 +3535,6 @@ function renderTemplateDetailModalContent() {
         });
     }
 
-    // Blocks Timeline List
     const listEl = document.getElementById('tplDetailBlocksList');
     listEl.innerHTML = '';
 
@@ -3469,25 +3602,11 @@ function renderTemplateDetailModalContent() {
         const checklist = Array.isArray(b.checklist) ? b.checklist : [];
         let checklistSectionHtml = '';
         if (checklist.length > 0) {
-            const chkItemsHtml = checklist.map((c, cIdx) => `
-                <div class="tpl-detail-chk-item">
-                    <span class="font-mono" style="color:var(--accent-cyan); font-weight:800;">${cIdx + 1}.</span>
-                    <div style="min-width:0;">
-                        <div style="display:flex; align-items:center; gap:0.35rem; flex-wrap:wrap; font-weight:700; color:#fff;">
-                            <span>${escapeHtml(c.title)}</span>
-                            ${getItemKind(c) === 'avoid' ? '<span class="avoid-badge">🛡️ Avoid</span>' : ''}
-                            ${renderWeightPillHtml(getItemWeight(c))}
-                            ${c.countInDiscipline === false ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
-                        </div>
-                        ${c.description ? `<div class="desc-multiline" style="font-size:0.78rem; color:var(--text-secondary);">${escapeHtml(c.description)}</div>` : ''}
-                    </div>
-                </div>
-            `).join('');
-
+            const totalLeaves = countTreeLeaves(checklist);
             checklistSectionHtml = `
                 <div class="tpl-detail-subbox">
-                    <span class="tpl-detail-subbox-label">📋 Checklist (${checklist.length})</span>
-                    ${chkItemsHtml}
+                    <span class="tpl-detail-subbox-label">📋 Checklist (${totalLeaves} checks)</span>
+                    ${renderReadonlyChecklistTreeHtml(checklist, { showSchedule: false, showStreaks: false }, 0)}
                 </div>
             `;
         }

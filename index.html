@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=8">
+    <link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body>
 
@@ -97,8 +97,12 @@
                     </div>
                 </div>
 
-                <!-- Inline On-the-Go Quick Check Form -->
+                <!-- Inline On-the-Go Quick Check Form (Supports Top-Level & Nested Sub-Checklists) -->
                 <div id="quickCheckEntryBox" class="quick-check-box stack-sm hidden">
+                    <div id="quickCheckParentBanner" class="sub-parent-target-banner hidden">
+                        <span id="quickCheckParentBannerText"></span>
+                        <button type="button" onclick="clearQuickCheckParentTarget()" class="btn btn-secondary btn-sm">Top-Level Instead</button>
+                    </div>
                     <div class="form-grid-2">
                         <div>
                             <label class="form-label" for="quickCheckTitle">Quick Check Title</label>
@@ -109,7 +113,10 @@
                             <input type="text" id="quickCheckDesc" placeholder="Any quick reminder..." class="form-input">
                         </div>
                     </div>
-                    <div class="weight-polarity-row">
+                    <div id="quickCheckParentScoreHint" class="parent-score-hint hidden">
+                        ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
+                    </div>
+                    <div id="quickCheckLeafScoreRow" class="weight-polarity-row">
                         <div>
                             <label class="form-label" for="quickCheckKind">Rule Type</label>
                             <select id="quickCheckKind" class="form-select">
@@ -432,7 +439,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">📌 Action Tasks &amp; Deadlines</h3>
-                            <p class="panel-sub">Tasks due today or overdue auto-surface in Today's Checklists and count toward Discipline Score.</p>
+                            <p class="panel-sub">Tasks due today or overdue auto-surface in Today's Checklists and count toward Discipline Score. Break tasks into nested sub-checklists as deep as needed.</p>
                         </div>
                         <span class="counter-pill" id="pendingTaskQueueCount">0 Pending</span>
                     </div>
@@ -471,18 +478,76 @@
                                 <label class="form-label" for="queueTaskCustomDeadline">Custom Deadline (Optional)</label>
                                 <input type="datetime-local" id="queueTaskCustomDeadline" class="form-input">
                             </div>
-                            <div>
+                            <div id="queueTaskWeightWrap">
                                 <label class="form-label" for="queueTaskWeight">Discipline Weight</label>
-                                <div class="weight-input-wrap" title="Custom discipline weight when due (default 1x)">
+                                <div class="weight-input-wrap" title="Custom discipline weight when due (default 1x — ignored when sub-checklists are added)">
                                     <input type="number" id="queueTaskWeight" step="any" min="0.1" value="1">
                                     <span>x</span>
                                 </div>
                             </div>
                         </div>
 
+                        <div id="queueTaskSubScoreHint" class="parent-score-hint hidden">
+                            ℹ️ Sub-checklists added — each leaf sub-checklist carries its own discipline weight (zero double-counting).
+                        </div>
+
                         <div>
                             <label class="form-label" for="queueTaskText">Task Description (Optional)</label>
                             <textarea id="queueTaskText" rows="2" placeholder="Additional details or steps..." class="form-input"></textarea>
+                        </div>
+
+                        <!-- Recursive Sub-Checklists Builder for Action Tasks -->
+                        <div class="sub-panel stack-sm">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                <span class="form-label" style="margin-bottom:0;">📋 Sub-Checklists (Optional — arbitrary depth)</span>
+                                <button type="button" onclick="openTaskSubItemEntryBox()" class="btn btn-secondary btn-sm">+ Add Sub-Item</button>
+                            </div>
+
+                            <div id="taskSubItemEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                <div id="taskSubParentBanner" class="sub-parent-target-banner hidden">
+                                    <span id="taskSubParentBannerText"></span>
+                                    <button type="button" onclick="clearTaskSubParentTarget()" class="btn btn-secondary btn-sm">Top-Level</button>
+                                </div>
+                                <div>
+                                    <label class="form-label" for="taskSubItemTitle">Sub-Item Title</label>
+                                    <input type="text" id="taskSubItemTitle" placeholder="e.g. Draft outline / Run tests" class="form-input">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="taskSubItemDesc">Description (Optional)</label>
+                                    <textarea id="taskSubItemDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
+                                </div>
+                                <div id="taskSubParentScoreHint" class="parent-score-hint hidden">
+                                    ℹ️ This item contains sub-checklists — its children carry the discipline weight automatically.
+                                </div>
+                                <div id="taskSubLeafScoreRow" class="weight-polarity-row">
+                                    <div>
+                                        <label class="form-label" for="taskSubItemKind">Rule Type</label>
+                                        <select id="taskSubItemKind" class="form-select">
+                                            <option value="do">✅ Do (Check off to earn)</option>
+                                            <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="form-label" for="taskSubItemWeight">Weight</label>
+                                        <div class="weight-input-wrap" title="Custom discipline weight (e.g. 1, 2, 5)">
+                                            <input type="number" id="taskSubItemWeight" step="any" min="0.1" value="1">
+                                            <span>x</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <label class="checkbox-label" for="taskSubItemDisciplineToggle" style="font-size:0.82rem;">
+                                    <input type="checkbox" id="taskSubItemDisciplineToggle" checked class="form-checkbox">
+                                    <span>🎯 Count in Discipline Score</span>
+                                </label>
+                                <div class="btn-row" style="justify-content:flex-end;">
+                                    <button type="button" onclick="closeTaskSubItemEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
+                                    <button type="button" id="saveTaskSubItemBtn" onclick="saveDraftTaskSubItem()" class="btn btn-success btn-sm">Add Sub-Item ✓</button>
+                                </div>
+                            </div>
+
+                            <div id="taskDraftSubItemsContainer" class="stack-sm">
+                                <!-- Populated dynamically -->
+                            </div>
                         </div>
 
                         <div class="form-actions">
@@ -523,7 +588,7 @@
                 </div>
             </div>
 
-            <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (WITH MIXED INTERVALS & WEIGHTED DO/AVOID) -->
+            <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (WITH MIXED INTERVALS, WEIGHTED DO/AVOID & SUB-CHECKLISTS) -->
             <div id="tasksSubtab-packs" class="stack-lg hidden">
 
                 <!-- 1. Create / Edit Checklist Pack -->
@@ -531,7 +596,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title" id="packFormTitle">📋 Create Checklist Pack</h3>
-                            <p class="panel-sub">Auto-runs from today until Tenure End. Pin packs to specific dates in <strong>Calendar ➔ ✅ Checklists</strong>. Individual items can override the pack interval.</p>
+                            <p class="panel-sub">Auto-runs from today until Tenure End. Pin packs to specific dates in <strong>Calendar ➔ ✅ Checklists</strong>. Use <strong>+ Sub</strong> on any item to nest sub-checklists.</p>
                         </div>
                     </div>
 
@@ -615,7 +680,7 @@
                             <input type="text" id="packMonthDays" placeholder="e.g. 1, 15, 28" class="form-input">
                         </div>
 
-                        <!-- Repeatable Checklist Items inside Pack (with optional Per-Item Schedule + Custom Weight & Do/Avoid) -->
+                        <!-- Repeatable Checklist Items inside Pack (supports recursive + Sub nesting) -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
                                 <span class="form-label" style="margin-bottom:0;">✅ Checklist Items in This Pack</span>
@@ -623,6 +688,10 @@
                             </div>
 
                             <div id="packItemEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                <div id="packItemParentBanner" class="sub-parent-target-banner hidden">
+                                    <span id="packItemParentBannerText"></span>
+                                    <button type="button" onclick="clearPackItemParentTarget()" class="btn btn-secondary btn-sm">Top-Level</button>
+                                </div>
                                 <div>
                                     <label class="form-label" for="packItemTitle">Item Title</label>
                                     <input type="text" id="packItemTitle" placeholder="e.g. Change bedsheets / Avoid doomscrolling" class="form-input">
@@ -632,7 +701,11 @@
                                     <textarea id="packItemDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
                                 </div>
 
-                                <div class="weight-polarity-row">
+                                <div id="packItemParentScoreHint" class="parent-score-hint hidden">
+                                    ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
+                                </div>
+
+                                <div id="packItemLeafScoreRow" class="weight-polarity-row">
                                     <div>
                                         <label class="form-label" for="packItemKind">Rule Type</label>
                                         <select id="packItemKind" class="form-select">
@@ -657,7 +730,7 @@
                                 <!-- Optional Per-Item Schedule Override -->
                                 <label class="checkbox-label" for="packItemCustomScheduleToggle" style="font-size:0.82rem;">
                                     <input type="checkbox" id="packItemCustomScheduleToggle" onchange="togglePackItemCustomSchedule(this.checked)" class="form-checkbox">
-                                    <span>📆 Custom schedule for this item (override pack interval)</span>
+                                    <span>📆 Custom schedule for this item (override pack/parent interval)</span>
                                 </label>
 
                                 <div id="packItemScheduleOverrideBox" class="item-override-box hidden">
@@ -808,7 +881,7 @@
                     <div class="panel-header">
                         <div>
                             <h3 class="panel-title">2. Add Hourly Block To Template</h3>
-                            <p class="panel-sub">Assign time windows, unlimited category splits, and weighted routine checklists.</p>
+                            <p class="panel-sub">Assign time windows, unlimited category splits, and nested routine checklists.</p>
                         </div>
                     </div>
                     <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
@@ -881,10 +954,10 @@
                             </div>
                         </div>
 
-                        <!-- Repeatable Checklist Builder -->
+                        <!-- Repeatable Recursive Checklist Builder -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items (Optional)</span>
+                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items (Optional — supports + Sub)</span>
                                 <div class="btn-row">
                                     <button type="button" id="copyDraftChecklistBtn" onclick="copyDraftChecklist()" class="btn btn-secondary btn-sm hidden" title="Copy these checklist items">📋 Copy</button>
                                     <button type="button" id="pasteDraftChecklistBtn" onclick="handlePasteDraftChecklistClick()" class="btn btn-secondary btn-sm hidden" title="Paste copied checklist items">📥 Paste</button>
@@ -904,6 +977,10 @@
                             </div>
 
                             <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                <div id="chkItemParentBanner" class="sub-parent-target-banner hidden">
+                                    <span id="chkItemParentBannerText"></span>
+                                    <button type="button" onclick="clearBlockChecklistParentTarget()" class="btn btn-secondary btn-sm">Top-Level</button>
+                                </div>
                                 <div>
                                     <label class="form-label" for="chkItemTitle">Checklist Title</label>
                                     <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Avoid phone in bed" class="form-input">
@@ -912,7 +989,10 @@
                                     <label class="form-label" for="chkItemDesc">Description (Optional)</label>
                                     <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
                                 </div>
-                                <div class="weight-polarity-row">
+                                <div id="chkItemParentScoreHint" class="parent-score-hint hidden">
+                                    ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
+                                </div>
+                                <div id="chkItemLeafScoreRow" class="weight-polarity-row">
                                     <div>
                                         <label class="form-label" for="chkItemKind">Rule Type</label>
                                         <select id="chkItemKind" class="form-select">
@@ -1031,6 +1111,54 @@
             </div>
 
         </section>
+
+        <!-- ================= QUICK SUB-CHECKLIST ADD MODAL (ALL 4 LAYERS) ================= -->
+        <div id="quickSubItemModal" class="modal-backdrop hidden" onclick="handleQuickSubModalBackdropClick(event)">
+            <div class="modal-card" style="max-width: 500px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <h3 class="panel-title" id="quickSubModalTitle">↳ Add Sub-Checklist</h3>
+                        <p class="panel-sub" id="quickSubModalSub">Adding nested sub-item (leaf carries discipline weight).</p>
+                    </div>
+                    <button type="button" onclick="closeQuickSubItemModal()" class="btn-icon-delete">✕</button>
+                </div>
+
+                <form id="quickSubItemForm" onsubmit="handleQuickSubItemSubmit(event)" class="stack-md">
+                    <div>
+                        <label class="form-label" for="quickSubTitle">Sub-Checklist Title</label>
+                        <input type="text" id="quickSubTitle" placeholder="e.g. Pushups (3 sets) / Verify backup" required class="form-input">
+                    </div>
+                    <div>
+                        <label class="form-label" for="quickSubDesc">Note (Optional)</label>
+                        <textarea id="quickSubDesc" rows="2" placeholder="Any quick details..." class="form-input"></textarea>
+                    </div>
+                    <div class="weight-polarity-row">
+                        <div>
+                            <label class="form-label" for="quickSubKind">Rule Type</label>
+                            <select id="quickSubKind" class="form-select">
+                                <option value="do">✅ Do (Check off to earn)</option>
+                                <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="quickSubWeight">Weight</label>
+                            <div class="weight-input-wrap" title="Custom discipline weight (e.g. 1, 2, 5)">
+                                <input type="number" id="quickSubWeight" step="any" min="0.1" value="1">
+                                <span>x</span>
+                            </div>
+                        </div>
+                    </div>
+                    <label class="checkbox-label" for="quickSubDiscipline" style="font-size:0.84rem;">
+                        <input type="checkbox" id="quickSubDiscipline" checked class="form-checkbox">
+                        <span>🎯 Count in Discipline Score</span>
+                    </label>
+                    <div class="form-actions" style="gap:0.5rem;">
+                        <button type="button" onclick="closeQuickSubItemModal()" class="btn btn-secondary">Cancel</button>
+                        <button type="submit" class="btn btn-success">Add Sub-Checklist ✓</button>
+                    </div>
+                </form>
+            </div>
+        </div>
 
         <!-- ================= DAY DISCIPLINE INSPECTOR & EDITOR MODAL ================= -->
         <div id="dayInspectorModal" class="modal-backdrop hidden" onclick="handleDayInspectorBackdropClick(event)">
@@ -1273,8 +1401,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=8"></script>
-    <script src="render.js?v=8"></script>
-    <script src="handlers.js?v=8"></script>
+    <script src="state.js?v=9"></script>
+    <script src="render.js?v=9"></script>
+    <script src="handlers.js?v=9"></script>
 </body>
 </html>

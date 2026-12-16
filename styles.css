@@ -3468,3 +3468,45 @@ textarea.form-input {
     font-weight: 700;
     text-align: center;
 }
+/* ==========================================================================
+   FIX: ZERO-SHIFT HOVER IN CATEGORY SUBCATEGORY BREAKDOWN MODAL
+   ========================================================================== */
+
+.pie-detail-box {
+    height: 142px;
+    min-height: 142px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.pie-detail-header {
+    align-items: center;
+    min-height: 1.55rem;
+    margin-bottom: 0.45rem;
+}
+
+.pie-detail-title {
+    min-width: 0;
+    flex: 1;
+}
+
+.pie-detail-title > span:last-child {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pie-detail-stat-label,
+.pie-detail-stat-value,
+.pie-detail-status {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#modalSubcategoryBarsList .breakdown-card.is-active {
+    transform: none;
+}

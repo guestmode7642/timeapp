@@ -1535,6 +1535,8 @@ function renderCalendarMatrix() {
     const modeChkBtn = document.getElementById('calModeChecklistsBtn');
     const mapControls = document.getElementById('calendarMapControls');
     const chkControls = document.getElementById('calendarChecklistControls');
+    const dirPanel = document.getElementById('calendarChecklistDirectory');
+    const spotlightBanner = document.getElementById('calSpotlightBanner');
     const panelTitle = document.getElementById('calendarPanelTitle');
     const panelSub = document.getElementById('calendarPanelSub');
 
@@ -1547,6 +1549,7 @@ function renderCalendarMatrix() {
     if (modeChkBtn) modeChkBtn.classList.toggle('active', mode === 'checklists');
     if (mapControls) mapControls.classList.toggle('hidden', mode !== 'map');
     if (chkControls) chkControls.classList.toggle('hidden', mode !== 'checklists');
+    if (dirPanel) dirPanel.classList.toggle('hidden', mode !== 'checklists');
 
     if (panelTitle) {
         if (mode === 'discipline') panelTitle.innerText = '🗓️ Discipline Calendar & History';
@@ -1559,15 +1562,22 @@ function renderCalendarMatrix() {
         } else if (mode === 'map') {
             panelSub.innerText = 'Click dates to select, then assign a schedule template below.';
         } else {
-            panelSub.innerText = 'Select dates to pin/unpin any Checklist Pack or drop an individual one-off Do/Avoid check onto those dates.';
+            panelSub.innerText = 'Select dates to inspect, pin/detach packs, or add individual checks. Use the Directory below to search or spotlight dates.';
         }
     }
+
+    const spotlightInfo = (mode === 'checklists') ? resolveActiveSpotlightInfo() : null;
 
     const startStr = appData.tenure.start;
     const endStr = appData.tenure.end;
 
     if (!startStr || !endStr) {
         container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>`;
+        if (spotlightBanner) spotlightBanner.classList.add('hidden');
+        if (mode === 'checklists') {
+            renderCalendarSelectedChecklistStrip();
+            renderCalendarChecklistDirectory();
+        }
         return;
     }
 
@@ -1592,6 +1602,8 @@ function renderCalendarMatrix() {
 
     container.innerHTML = '';
     const todayKey = getLocalDateKey();
+    let spotlightPinnedCount = 0;
+    let spotlightRecurringCount = 0;
 
     for (let ym in monthsMap) {
         const [y, m] = ym.split('-');
@@ -1752,15 +1764,34 @@ function renderCalendarMatrix() {
             } else {
                 const isSelected = selectedDatesSet.has(dateKey);
                 const activePacks = getActivePacksForDate(dateKey);
-                const adHocCount = getAdHocChecklistsForDate(dateKey).length;
-                const totalBadgeCount = activePacks.length + (adHocCount > 0 ? 1 : 0);
+                const adHocList = getAdHocChecklistsForDate(dateKey);
+                const totalBadgeCount = activePacks.length + (adHocList.length > 0 ? 1 : 0);
 
-                dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''}`;
-                dayBox.style.backgroundColor = totalBadgeCount > 0 ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-input)';
+                let spotlightClass = '';
+                if (spotlightInfo) {
+                    const match = getSpotlightMatchForDate(dateKey, spotlightInfo);
+                    if (match === 'pinned') {
+                        spotlightClass = 'is-spotlight-pinned';
+                        spotlightPinnedCount++;
+                    } else if (match === 'recurring') {
+                        spotlightClass = 'is-spotlight-recurring';
+                        spotlightRecurringCount++;
+                    } else {
+                        spotlightClass = 'is-spotlight-dimmed';
+                    }
+                }
+
+                dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${spotlightClass}`;
+                if (spotlightInfo && (spotlightClass === 'is-spotlight-pinned' || spotlightClass === 'is-spotlight-recurring')) {
+                    dayBox.style.setProperty('--spotlight-color', spotlightInfo.color);
+                    dayBox.style.backgroundColor = `${spotlightInfo.color}33`;
+                } else {
+                    dayBox.style.backgroundColor = totalBadgeCount > 0 ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-input)';
+                }
 
                 const summaryParts = [];
                 if (activePacks.length > 0) summaryParts.push(`Packs: ${activePacks.map(p => p.name).join(', ')}`);
-                if (adHocCount > 0) summaryParts.push(`${adHocCount} individual check(s)`);
+                if (adHocList.length > 0) summaryParts.push(`Checks: ${adHocList.map(i => i.title).join(', ')}`);
                 dayBox.title = summaryParts.length > 0
                     ? `${formatDateKeyReadable(dateKey)} • ${summaryParts.join(' | ')}`
                     : `${formatDateKeyReadable(dateKey)} • Click to select`;
@@ -1788,9 +1819,39 @@ function renderCalendarMatrix() {
         container.appendChild(monthDiv);
     }
 
+    // Update Spotlight Banner readout
+    if (spotlightBanner) {
+        if (spotlightInfo) {
+            const totalMatched = spotlightPinnedCount + spotlightRecurringCount;
+            const detailParts = [];
+            if (spotlightPinnedCount > 0) detailParts.push(`${spotlightPinnedCount} pinned (solid)`);
+            if (spotlightRecurringCount > 0) detailParts.push(`${spotlightRecurringCount} recurring (dashed)`);
+            const detailText = detailParts.length > 0 ? detailParts.join(' • ') : '0 dates in current tenure';
+
+            spotlightBanner.classList.remove('hidden');
+            spotlightBanner.innerHTML = `
+                <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                    <span class="color-dot" style="background-color:${spotlightInfo.color};"></span>
+                    <span>👁️ Spotlighting <strong>${escapeHtml(spotlightInfo.label)}</strong> — ${escapeHtml(detailText)}</span>
+                </div>
+                <div class="btn-row">
+                    ${totalMatched > 0 ? `<button type="button" onclick="selectSpotlightedDates()" class="btn btn-view btn-sm">Select ${totalMatched} Date${totalMatched === 1 ? '' : 's'}</button>` : ''}
+                    <button type="button" onclick="clearCalendarSpotlight()" class="btn btn-secondary btn-sm">Clear ✕</button>
+                </div>
+            `;
+        } else {
+            spotlightBanner.classList.add('hidden');
+            spotlightBanner.innerHTML = '';
+        }
+    }
+
     updateAssignmentBar();
     renderAssignButtons();
     renderChecklistAssignButtons();
+    if (mode === 'checklists') {
+        renderCalendarSelectedChecklistStrip();
+        renderCalendarChecklistDirectory();
+    }
 }
 
 function updateAssignmentBar() {
@@ -1840,15 +1901,19 @@ function renderChecklistAssignButtons() {
     }
 
     appData.checklistPacks.forEach(pack => {
-        const pinBtn = document.createElement('button');
-        pinBtn.type = 'button';
-        pinBtn.className = 'btn btn-sm';
-        pinBtn.style.backgroundColor = pack.color || '#10b981';
-        pinBtn.style.color = '#ffffff';
-        pinBtn.innerText = `📌 Pin ${pack.name}`;
-        pinBtn.title = 'Pin this Checklist Pack onto all selected dates';
-        pinBtn.onclick = () => pinPackToSelectedDates(pack.id, 'pin');
-        container.appendChild(pinBtn);
+        const isSpot = Boolean(calendarSpotlight && calendarSpotlight.type === 'pack' && calendarSpotlight.id === pack.id);
+        const group = document.createElement('div');
+        group.className = 'cal-pack-btn-group';
+        group.innerHTML = `
+            <button type="button" class="btn btn-sm"
+                style="background-color:${pack.color || '#10b981'}; color:#ffffff;"
+                title="Pin this Checklist Pack onto all selected dates"
+                onclick="pinPackToSelectedDates('${pack.id}', 'pin')">📌 Pin ${escapeHtml(pack.name)}</button>
+            <button type="button" class="cal-spotlight-eye-btn ${isSpot ? 'is-active' : ''}"
+                title="${isSpot ? 'Clear spotlight' : `Spotlight all dates for ${escapeHtml(pack.name)}`}"
+                onclick="toggleCalendarSpotlight('pack', '${pack.id}')">👁️</button>
+        `;
+        container.appendChild(group);
     });
 
     const unpinBtn = document.createElement('button');
@@ -1858,7 +1923,339 @@ function renderChecklistAssignButtons() {
     unpinBtn.onclick = () => clearChecksOnSelectedDates('packs');
     container.appendChild(unpinBtn);
 }
+function renderCalendarSelectedChecklistStrip() {
+    const box = document.getElementById('calSelectedDateSummaryBox');
+    if (!box) return;
 
+    if (calendarViewMode !== 'checklists' || selectedDatesSet.size === 0) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+    }
+
+    ensureChecklistCollections(appData);
+    const dates = Array.from(selectedDatesSet).sort();
+    const singleDate = dates.length === 1 ? dates[0] : null;
+    const headerDatesText = dates.length <= 4
+        ? dates.map(formatShortDateChip).join(', ')
+        : `${dates.slice(0, 3).map(formatShortDateChip).join(', ')} +${dates.length - 3} more`;
+
+    // 1. Pinned Packs touching any selected date
+    const pinnedPackEntries = [];
+    const recurringPackEntries = [];
+    const skippedPackEntries = [];
+
+    appData.checklistPacks.forEach(pack => {
+        const pinnedCount = dates.filter(d => isPackPinnedOnDate(pack, d)).length;
+        const skippedCount = dates.filter(d => isPackSkippedOnDate(pack, d)).length;
+        const recurringCount = dates.filter(d => !isPackPinnedOnDate(pack, d) && isPackActiveOnDate(pack, d)).length;
+
+        if (pinnedCount > 0) pinnedPackEntries.push({ pack, count: pinnedCount });
+        if (recurringCount > 0) recurringPackEntries.push({ pack, count: recurringCount });
+        if (skippedCount > 0 && singleDate) skippedPackEntries.push({ pack });
+    });
+
+    // 2. Individual Checks on the selected date(s)
+    const indEntries = [];
+    dates.forEach(d => {
+        getAdHocChecklistsForDate(d).forEach(item => {
+            indEntries.push({ dateStr: d, item });
+        });
+    });
+
+    let packsHtml = '';
+    if (pinnedPackEntries.length > 0 || recurringPackEntries.length > 0 || skippedPackEntries.length > 0) {
+        const chips = [];
+
+        pinnedPackEntries.forEach(({ pack, count }) => {
+            const suffix = dates.length > 1 ? ` (${count}/${dates.length}d)` : '';
+            chips.push(`
+                <span class="cal-date-chip-interactive" style="border-color:${pack.color || '#10b981'}; background:${pack.color || '#10b981'}26; color:#ffffff;">
+                    <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
+                    <span class="cal-date-chip-label" onclick="toggleCalendarSpotlight('pack', '${pack.id}')" title="Spotlight this pack on calendar">📌 ${escapeHtml(pack.name)}${suffix}</span>
+                    <button type="button" class="cal-date-chip-remove" onclick="unpinPackFromSelectedDates('${pack.id}')" title="Detach ${escapeHtml(pack.name)} from selected date(s)">✕</button>
+                </span>
+            `);
+        });
+
+        recurringPackEntries.forEach(({ pack, count }) => {
+            const suffix = dates.length > 1 ? ` (${count}d)` : '';
+            const skipBtn = singleDate
+                ? `<button type="button" class="cal-date-chip-remove" style="color:#fde68a;" onclick="skipPackOnDate('${pack.id}', '${singleDate}')" title="Skip ${escapeHtml(pack.name)} on ${singleDate}">⊘</button>`
+                : '';
+            chips.push(`
+                <span class="cal-date-chip-interactive" style="border-style:dashed; border-color:${pack.color || '#10b981'}; background:rgba(15,23,42,0.75); color:var(--text-secondary);">
+                    <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
+                    <span class="cal-date-chip-label" onclick="toggleCalendarSpotlight('pack', '${pack.id}')" title="Recurring pack — tap to spotlight">🔁 ${escapeHtml(pack.name)}${suffix}</span>
+                    ${skipBtn}
+                </span>
+            `);
+        });
+
+        skippedPackEntries.forEach(({ pack }) => {
+            chips.push(`
+                <span class="ignored-item-chip">
+                    <span>Skipped: ${escapeHtml(pack.name)}</span>
+                    <button type="button" onclick="unskipPackOnDate('${pack.id}', '${singleDate}')" title="Restore pack on ${singleDate}">↩</button>
+                </span>
+            `);
+        });
+
+        packsHtml = `
+            <div>
+                <div class="cal-selected-sublabel">Checklist Packs on Selection</div>
+                <div class="date-chip-list">${chips.join('')}</div>
+            </div>
+        `;
+    }
+
+    let indHtml = '';
+    if (indEntries.length > 0) {
+        const rows = indEntries.map(({ dateStr, item }) => {
+            const isParent = hasSubItems(item);
+            const ev = evaluateChecklistTreeNode(item, { mode: 'boolean', dateStr });
+            const kindBadge = (!isParent && getItemKind(item) === 'avoid')
+                ? `<span class="avoid-badge">🛡️ Avoid</span>`
+                : '';
+            const wtBadge = isParent
+                ? renderTreeRollupPillHtml(ev)
+                : renderWeightPillHtml(getItemWeight(item));
+            const datePill = dates.length > 1
+                ? `<span class="pack-rule-badge">${escapeHtml(formatShortDateChip(dateStr))}</span>`
+                : '';
+            const offBadge = item.countInDiscipline === false
+                ? `<span class="discipline-excluded-badge">○ Off</span>`
+                : '';
+
+            return `
+                <div class="cal-strip-check-row">
+                    <div style="min-width:0; flex:1;">
+                        <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap;">
+                            ${datePill}
+                            ${kindBadge}
+                            <strong style="color:#fff; font-size:0.84rem;">${escapeHtml(item.title)}</strong>
+                            ${wtBadge}
+                            ${offBadge}
+                        </div>
+                        ${item.description ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary); margin-top:0.12rem;">${escapeHtml(item.description)}</div>` : ''}
+                    </div>
+                    <div class="btn-row" style="flex-shrink:0;">
+                        <button type="button" onclick="openQuickSubItemModal('adhoc', '${dateStr}', '', '${item.id}', '${dateStr}')" class="btn-sub-add" title="Add sub-checklist">+ Sub</button>
+                        <button type="button" onclick="openCalEditSingleAdHoc('${dateStr}', '${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                        <button type="button" onclick="detachAdHocCheckFromDate('${dateStr}', '${item.id}')" class="btn-icon-delete" title="Detach from ${dateStr}">✕</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        indHtml = `
+            <div>
+                <div class="cal-selected-sublabel">Individual Checks on Selection (${indEntries.length})</div>
+                <div class="stack-sm">${rows}</div>
+            </div>
+        `;
+    }
+
+    const emptyHtml = (!packsHtml && !indHtml)
+        ? `<div style="font-size:0.8rem; color:var(--text-muted);">No packs or individual checks attached to ${escapeHtml(headerDatesText)} yet. Pin a pack or add one above.</div>`
+        : '';
+
+    box.classList.remove('hidden');
+    box.innerHTML = `
+        <div class="cal-selected-strip-head">
+            <span class="cal-selected-strip-title">🔍 Attached to ${escapeHtml(headerDatesText)}</span>
+            <div class="btn-row">
+                ${singleDate ? `<button type="button" onclick="openDayInspectorModal('${singleDate}')" class="btn btn-view btn-sm">👁️ Inspect Day</button>` : ''}
+                <button type="button" onclick="clearDaySelection()" class="btn btn-secondary btn-sm">Done</button>
+            </div>
+        </div>
+        ${packsHtml}
+        ${indHtml}
+        ${emptyHtml}
+    `;
+}
+
+function renderCalendarChecklistDirectory() {
+    const listEl = document.getElementById('calChecklistDirectoryList');
+    if (!listEl) return;
+
+    ensureChecklistCollections(appData);
+    const allPacks = appData.checklistPacks || [];
+    const allAdHocGroups = getGroupedAdHocChecklists();
+
+    const allBtn = document.getElementById('calDirFilterAllBtn');
+    const packsBtn = document.getElementById('calDirFilterPacksBtn');
+    const indBtn = document.getElementById('calDirFilterIndBtn');
+
+    if (allBtn) {
+        allBtn.innerText = `All (${allPacks.length + allAdHocGroups.length})`;
+        allBtn.classList.toggle('active', calendarDirFilter === 'all');
+    }
+    if (packsBtn) {
+        packsBtn.innerText = `📌 Packs (${allPacks.length})`;
+        packsBtn.classList.toggle('active', calendarDirFilter === 'packs');
+    }
+    if (indBtn) {
+        indBtn.innerText = `⚡ Individual (${allAdHocGroups.length})`;
+        indBtn.classList.toggle('active', calendarDirFilter === 'individual');
+    }
+
+    const q = (document.getElementById('calDirSearchInput')?.value || '').trim().toLowerCase();
+    const hasSelectedDates = selectedDatesSet.size > 0;
+
+    const matchingPacks = (calendarDirFilter === 'individual') ? [] : allPacks.filter(pack => {
+        if (!q) return true;
+        if ((pack.name || '').toLowerCase().includes(q)) return true;
+        if (formatPackScheduleSummary(pack).toLowerCase().includes(q)) return true;
+        if (searchMatchesSubItems(pack.items || [], q)) return true;
+        const pinned = (pack.schedule && Array.isArray(pack.schedule.specificDates)) ? pack.schedule.specificDates : [];
+        return pinned.some(d => d.toLowerCase().includes(q) || formatShortDateChip(d).toLowerCase().includes(q));
+    });
+
+    const matchingInd = (calendarDirFilter === 'packs') ? [] : allAdHocGroups.filter(g => {
+        if (!q) return true;
+        if (g.title.toLowerCase().includes(q) || g.description.toLowerCase().includes(q)) return true;
+        return g.occurrences.some(o =>
+            o.dateStr.toLowerCase().includes(q)
+            || formatShortDateChip(o.dateStr).toLowerCase().includes(q)
+            || searchMatchesSubItems(o.item.subItems || [], q)
+        );
+    });
+
+    const blocks = [];
+
+    // Section A: Checklist Packs
+    if (matchingPacks.length > 0) {
+        blocks.push(`<div class="cal-dir-section-label">📌 Checklist Packs (${matchingPacks.length})</div>`);
+        matchingPacks.forEach(pack => {
+            const color = pack.color || '#10b981';
+            const isSpot = Boolean(calendarSpotlight && calendarSpotlight.type === 'pack' && calendarSpotlight.id === pack.id);
+            const pinnedDates = (pack.schedule && Array.isArray(pack.schedule.specificDates))
+                ? [...pack.schedule.specificDates].sort()
+                : [];
+            const skippedDates = (pack.schedule && Array.isArray(pack.schedule.excludedDates))
+                ? [...pack.schedule.excludedDates].sort()
+                : [];
+            const leafCount = countTreeLeaves(pack.items || []);
+
+            const pinnedChipsHtml = pinnedDates.length > 0
+                ? `<div class="date-chip-list">
+                    ${pinnedDates.map(d => {
+                        const isSel = selectedDatesSet.has(d);
+                        return `
+                            <span class="cal-date-chip-interactive ${isSel ? 'is-selected-date' : ''}">
+                                <span class="cal-date-chip-label" onclick="toggleCalendarDateSelection('${d}')" title="Click to select ${d} on calendar">📌 ${escapeHtml(formatShortDateChip(d))}</span>
+                                <button type="button" class="cal-date-chip-remove" onclick="unpinPackFromDate('${pack.id}', '${d}')" title="Detach from ${d}">✕</button>
+                            </span>
+                        `;
+                    }).join('')}
+                   </div>`
+                : `<div style="font-size:0.75rem; color:var(--text-muted);">${pack.schedule && pack.schedule.type !== 'manual' ? 'Runs automatically on its recurring schedule (no extra manual pins).' : 'Not pinned to any dates yet — select dates above and click Pin.'}</div>`;
+
+            const skippedChipsHtml = skippedDates.length > 0
+                ? `<div class="date-chip-list">
+                    ${skippedDates.map(d => `
+                        <span class="ignored-item-chip">
+                            <span>Skipped: ${escapeHtml(formatShortDateChip(d))}</span>
+                            <button type="button" onclick="unskipPackOnDate('${pack.id}', '${d}')" title="Restore pack on ${d}">↩</button>
+                        </span>
+                    `).join('')}
+                   </div>`
+                : '';
+
+            blocks.push(`
+                <div class="cal-dir-card ${isSpot ? 'is-spotlighted' : ''}" style="--dir-accent:${color};">
+                    <div class="cal-dir-card-top">
+                        <div style="min-width:0; flex:1;">
+                            <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                                <span class="color-dot" style="background-color:${color}; width:0.72rem; height:0.72rem;"></span>
+                                <strong style="color:#fff; font-size:0.9rem;">${escapeHtml(pack.name)}</strong>
+                                <span class="pack-rule-badge">${escapeHtml(formatPackScheduleSummary(pack))}</span>
+                                <span class="split-badge">${leafCount} check${leafCount === 1 ? '' : 's'}</span>
+                            </div>
+                        </div>
+                        <div class="btn-row" style="flex-shrink:0;">
+                            <button type="button" onclick="toggleCalendarSpotlight('pack', '${pack.id}')" class="btn ${isSpot ? 'btn-primary' : 'btn-view'} btn-sm" title="Highlight all dates for this pack on the calendar">
+                                ${isSpot ? '👁️ Lit' : '👁️ Find'}
+                            </button>
+                            ${hasSelectedDates ? `<button type="button" onclick="pinPackToSelectedDates('${pack.id}', 'pin')" class="btn btn-success btn-sm">+ Pin Selected</button>` : ''}
+                            <button type="button" onclick="jumpToEditChecklistPack('${pack.id}')" class="btn btn-secondary btn-sm">Edit Pack</button>
+                        </div>
+                    </div>
+                    ${pinnedChipsHtml}
+                    ${skippedChipsHtml}
+                </div>
+            `);
+        });
+    }
+
+    // Section B: Individual Date Checks (grouped by title/rule with removable date chips)
+    if (matchingInd.length > 0) {
+        blocks.push(`<div class="cal-dir-section-label">⚡ Individual Date Checks (${matchingInd.length})</div>`);
+        matchingInd.forEach(g => {
+            const isSpot = Boolean(calendarSpotlight && calendarSpotlight.type === 'adhoc' && calendarSpotlight.id === g.groupId);
+            const kindBadge = (!g.hasSubItems && g.kind === 'avoid') ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
+            const wtBadge = g.hasSubItems
+                ? `<span class="tree-rollup-pill">↳ ${g.totalSubLeaves} sub</span>`
+                : renderWeightPillHtml(g.weight);
+            const offBadge = !g.countInDiscipline ? `<span class="discipline-excluded-badge">○ Not Scored</span>` : '';
+            const isSingle = g.occurrences.length === 1;
+            const firstOcc = g.occurrences[0];
+
+            const editOnclick = isSingle
+                ? `openCalEditSingleAdHoc('${firstOcc.dateStr}', '${firstOcc.item.id}')`
+                : `openCalEditGroupAdHoc('${g.groupId}')`;
+
+            const dateChipsHtml = g.occurrences.map(({ dateStr, item }) => {
+                const isSel = selectedDatesSet.has(dateStr);
+                const statusIcon = getItemKind(item) === 'avoid'
+                    ? (item.slipped ? '⚠️ ' : '')
+                    : (item.done ? '✓ ' : '');
+                return `
+                    <span class="cal-date-chip-interactive ${isSel ? 'is-selected-date' : ''}">
+                        <span class="cal-date-chip-label" onclick="toggleCalendarDateSelection('${dateStr}')" title="Click to select ${dateStr} on calendar">${statusIcon}${escapeHtml(formatShortDateChip(dateStr))}</span>
+                        <button type="button" class="cal-date-chip-remove" onclick="detachAdHocCheckFromDate('${dateStr}', '${item.id}')" title="Detach from ${dateStr}">✕</button>
+                    </span>
+                `;
+            }).join('');
+
+            blocks.push(`
+                <div class="cal-dir-card ${isSpot ? 'is-spotlighted' : ''}" style="--dir-accent:#22d3ee;">
+                    <div class="cal-dir-card-top">
+                        <div style="min-width:0; flex:1;">
+                            <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                                <span class="color-dot" style="background-color:#22d3ee; width:0.65rem; height:0.65rem;"></span>
+                                <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(g.title)}</strong>
+                                ${kindBadge}
+                                ${wtBadge}
+                                ${offBadge}
+                            </div>
+                            ${g.description ? `<div class="desc-multiline" style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.15rem;">${escapeHtml(g.description)}</div>` : ''}
+                        </div>
+                        <div class="btn-row" style="flex-shrink:0;">
+                            <button type="button" onclick="toggleCalendarSpotlight('adhoc', '${g.groupId}')" class="btn ${isSpot ? 'btn-primary' : 'btn-view'} btn-sm" title="Spotlight attached date(s) on the calendar">
+                                ${isSpot ? '👁️ Lit' : '👁️ Find'}
+                            </button>
+                            ${hasSelectedDates ? `<button type="button" onclick="copyGroupedAdHocToSelectedDates('${g.groupId}')" class="btn btn-success btn-sm" title="Attach to currently selected calendar dates">+ Add to Selected</button>` : ''}
+                            <button type="button" onclick="${editOnclick}" class="btn btn-secondary btn-sm">${isSingle ? 'Edit / Move' : `Edit (${g.occurrences.length})`}</button>
+                            <button type="button" onclick="deleteGroupedAdHocCheck('${g.groupId}')" class="btn-icon-delete" title="${isSingle ? 'Delete check' : `Detach from all ${g.occurrences.length} dates`}">✕</button>
+                        </div>
+                    </div>
+                    <div class="date-chip-list">
+                        ${dateChipsHtml}
+                    </div>
+                </div>
+            `);
+        });
+    }
+
+    if (blocks.length === 0) {
+        listEl.innerHTML = `<div class="empty-state" style="padding:1rem; font-size:0.84rem;">${q ? 'No packs or date checks match your search.' : 'No checklist packs or date-specific checks mapped yet.'}</div>`;
+        return;
+    }
+
+    listEl.innerHTML = blocks.join('');
+}
 // ==========================================================================
 // DAY DISCIPLINE INSPECTOR & PAST-DAY EDITOR MODAL RENDERER (TREE-AWARE)
 // ==========================================================================

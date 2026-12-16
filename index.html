@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=10">
+    <link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body>
 
@@ -307,7 +307,7 @@
                         <div style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; flex-wrap:wrap; width:100%;">
                             <span class="selected-count-badge" id="selectedChecklistCountText">0 days selected</span>
                             <div class="btn-row" id="assignChecklistPacksContainer">
-                                <!-- Saved Checklist Pack pin/unpin buttons populated dynamically -->
+                                <!-- Saved Checklist Pack pin/spotlight buttons populated dynamically -->
                             </div>
                         </div>
 
@@ -330,10 +330,40 @@
                             <button type="button" onclick="assignIndividualCheckToSelectedDates()" class="btn btn-success btn-sm">Add to Dates ✓</button>
                         </div>
                     </div>
+
+                    <!-- Live Selected-Date Strip: shows everything attached to selected date(s) -->
+                    <div id="calSelectedDateSummaryBox" class="cal-selected-strip hidden"></div>
+
+                    <!-- Active Calendar Spotlight Banner -->
+                    <div id="calSpotlightBanner" class="cal-spotlight-banner hidden"></div>
                 </div>
 
                 <div id="calendarGridView" class="calendar-scroll-box">
                     <p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>
+                </div>
+
+                <!-- Searchable Mapped Checklists Directory (shown only in Checklists mode) -->
+                <div id="calendarChecklistDirectory" class="cal-dir-panel hidden">
+                    <div class="cal-dir-header">
+                        <div>
+                            <h4 class="cal-dir-title">📋 Mapped Checklists Directory</h4>
+                            <p class="cal-dir-sub">Tap <strong>👁️</strong> to spotlight dates on the calendar, tap a date chip to select it, or <strong>✕</strong> to detach.</p>
+                        </div>
+                        <div class="checklist-filter-bar">
+                            <button type="button" id="calDirFilterAllBtn" onclick="setCalendarDirFilter('all')" class="checklist-filter-btn active">All (0)</button>
+                            <button type="button" id="calDirFilterPacksBtn" onclick="setCalendarDirFilter('packs')" class="checklist-filter-btn">📌 Packs (0)</button>
+                            <button type="button" id="calDirFilterIndBtn" onclick="setCalendarDirFilter('individual')" class="checklist-filter-btn">⚡ Individual (0)</button>
+                        </div>
+                    </div>
+
+                    <div class="search-input-wrap">
+                        <input type="text" id="calDirSearchInput" oninput="renderCalendarChecklistDirectory(); toggleSearchClearBtn(this)" placeholder="🔍 Search packs, individual checks, or dates (e.g. Dec 25)..." class="form-input">
+                        <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('calDirSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
+                    </div>
+
+                    <div id="calChecklistDirectoryList" class="cal-dir-scroll stack-sm">
+                        <!-- Populated dynamically -->
+                    </div>
                 </div>
             </div>
 
@@ -1162,6 +1192,60 @@
         </div>
 
         <!-- ================= DAY DISCIPLINE INSPECTOR & EDITOR MODAL ================= -->
+<!-- ================= CALENDAR INDIVIDUAL CHECK EDIT / MOVE MODAL ================= -->
+        <div id="calEditAdHocModal" class="modal-backdrop hidden" onclick="handleCalEditAdHocBackdropClick(event)">
+            <div class="modal-card" style="max-width: 500px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <h3 class="panel-title" id="calEditAdHocTitle">✏️ Edit Date Check</h3>
+                        <p class="panel-sub" id="calEditAdHocSub">Modify details or move to another date.</p>
+                    </div>
+                    <button type="button" onclick="closeCalEditAdHocModal()" class="btn-icon-delete">✕</button>
+                </div>
+
+                <form id="calEditAdHocForm" onsubmit="handleCalEditAdHocSubmit(event)" class="stack-md">
+                    <div>
+                        <label class="form-label" for="calEditAdHocName">Checklist Title</label>
+                        <input type="text" id="calEditAdHocName" required class="form-input">
+                    </div>
+                    <div>
+                        <label class="form-label" for="calEditAdHocDesc">Note (Optional)</label>
+                        <textarea id="calEditAdHocDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
+                    </div>
+                    <div id="calEditAdHocDateWrap">
+                        <label class="form-label" for="calEditAdHocDate">Attached Date (Change to Move)</label>
+                        <input type="date" id="calEditAdHocDate" class="form-input font-mono">
+                    </div>
+                    <div id="calEditAdHocParentHint" class="parent-score-hint hidden">
+                        ℹ️ This check has sub-checklists — its sub-checklists carry the discipline score automatically.
+                    </div>
+                    <div id="calEditAdHocLeafRow" class="weight-polarity-row">
+                        <div>
+                            <label class="form-label" for="calEditAdHocKind">Rule Type</label>
+                            <select id="calEditAdHocKind" class="form-select">
+                                <option value="do">✅ Do (Check off to earn)</option>
+                                <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label" for="calEditAdHocWeight">Weight</label>
+                            <div class="weight-input-wrap" title="Custom discipline weight">
+                                <input type="number" id="calEditAdHocWeight" step="any" min="0.1" value="1">
+                                <span>x</span>
+                            </div>
+                        </div>
+                    </div>
+                    <label class="checkbox-label" for="calEditAdHocDiscipline" style="font-size:0.84rem;">
+                        <input type="checkbox" id="calEditAdHocDiscipline" checked class="form-checkbox">
+                        <span>🎯 Count in Discipline Score</span>
+                    </label>
+                    <div class="form-actions" style="gap:0.5rem;">
+                        <button type="button" onclick="closeCalEditAdHocModal()" class="btn btn-secondary">Cancel</button>
+                        <button type="submit" class="btn btn-primary">Save Changes ✓</button>
+                    </div>
+                </form>
+            </div>
+        </div>
         <div id="dayInspectorModal" class="modal-backdrop hidden" onclick="handleDayInspectorBackdropClick(event)">
             <div id="dayInspectorCard" class="modal-card" style="max-width: 760px;">
                 <div class="panel-header">
@@ -1402,8 +1486,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=10"></script>
-    <script src="render.js?v=10"></script>
-    <script src="handlers.js?v=10"></script>
+    <script src="state.js?v=11"></script>
+    <script src="render.js?v=11"></script>
+    <script src="handlers.js?v=11"></script>
 </body>
 </html>

@@ -79,7 +79,141 @@ let selectedDatesSet = new Set();
 let activeViewDateStr = ''; // Empty string = real Today; 'YYYY-MM-DD' = selected date
 let calendarViewMode = localStorage.getItem('timeLedgerCalMode') || 'discipline'; // 'discipline' | 'map' | 'checklists'
 let activeTasksSubtab = localStorage.getItem('timeLedgerTasksSubtab') || 'action'; // 'action' | 'packs'
+// Calendar Checklist Directory & Spotlight State (V12)
+let calendarSpotlight = null; // { type: 'pack' | 'adhoc', id: string }
+let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
 
+function formatShortDateChip(dateStr) {
+    if (!dateStr) return '';
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    if (isNaN(dt)) return dateStr;
+    const currYear = new Date().getFullYear();
+    return dt.toLocaleDateString('en-US', currYear === y
+        ? { month: 'short', day: 'numeric' }
+        : { month: 'short', day: 'numeric', year: '2-digit' });
+}
+
+function makeSafeGroupId(rawKey) {
+    let h1 = 0xdeadbeef ^ rawKey.length;
+    let h2 = 0x41c6ce57 ^ rawKey.length;
+    for (let i = 0; i < rawKey.length; i++) {
+        const ch = rawKey.charCodeAt(i);
+        h1 = Math.imul(h1 ^ ch, 2654435761);
+        h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 'ag_' + (h2 >>> 0).toString(36) + '_' + (h1 >>> 0).toString(36);
+}
+
+function makeAdHocRawGroupKey(item) {
+    const title = (item.title || '').trim().toLowerCase();
+    const desc = (item.description || '').trim().toLowerCase();
+    const kind = getItemKind(item);
+    const wt = getItemWeight(item);
+    const counted = item.countInDiscipline !== false ? '1' : '0';
+    return `${title}||${desc}||${kind}||${wt}||${counted}`;
+}
+
+function getGroupedAdHocChecklists() {
+    ensureChecklistCollections(appData);
+    const groupMap = new Map();
+    const sortedDates = Object.keys(appData.adHocChecklists || {}).sort();
+
+    sortedDates.forEach(dateStr => {
+        const list = appData.adHocChecklists[dateStr];
+        if (!Array.isArray(list) || list.length === 0) return;
+
+        list.forEach(item => {
+            const rawKey = makeAdHocRawGroupKey(item);
+            const groupId = makeSafeGroupId(rawKey);
+            if (!groupMap.has(groupId)) {
+                groupMap.set(groupId, {
+                    groupId,
+                    rawKey,
+                    title: item.title || 'Untitled Check',
+                    description: item.description || '',
+                    kind: getItemKind(item),
+                    weight: getItemWeight(item),
+                    countInDiscipline: item.countInDiscipline !== false,
+                    occurrences: [],
+                    hasSubItems: false,
+                    totalSubLeaves: 0
+                });
+            }
+            const g = groupMap.get(groupId);
+            g.occurrences.push({ dateStr, item });
+            if (hasSubItems(item)) {
+                g.hasSubItems = true;
+                g.totalSubLeaves = Math.max(g.totalSubLeaves, countTreeLeaves(item.subItems));
+            }
+        });
+    });
+
+    return Array.from(groupMap.values()).sort((a, b) => {
+        const aDate = a.occurrences[0] ? a.occurrences[0].dateStr : '';
+        const bDate = b.occurrences[0] ? b.occurrences[0].dateStr : '';
+        return aDate.localeCompare(bDate);
+    });
+}
+
+function resolveActiveSpotlightInfo() {
+    if (!calendarSpotlight) return null;
+    ensureChecklistCollections(appData);
+
+    if (calendarSpotlight.type === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === calendarSpotlight.id);
+        if (!pack) {
+            calendarSpotlight = null;
+            return null;
+        }
+        return {
+            type: 'pack',
+            id: pack.id,
+            label: `📋 ${pack.name}`,
+            color: pack.color || '#10b981',
+            pack
+        };
+    }
+
+    if (calendarSpotlight.type === 'adhoc') {
+        const group = getGroupedAdHocChecklists().find(g => g.groupId === calendarSpotlight.id);
+        if (!group || group.occurrences.length === 0) {
+            calendarSpotlight = null;
+            return null;
+        }
+        return {
+            type: 'adhoc',
+            id: group.groupId,
+            label: `⚡ ${group.title}`,
+            color: '#22d3ee',
+            group
+        };
+    }
+
+    calendarSpotlight = null;
+    return null;
+}
+
+function getSpotlightMatchForDate(dateStr, spotlightInfo) {
+    if (!spotlightInfo || !dateStr) return null;
+
+    if (spotlightInfo.type === 'pack' && spotlightInfo.pack) {
+        const pack = spotlightInfo.pack;
+        if (isPackSkippedOnDate(pack, dateStr)) return 'none';
+        if (isPackPinnedOnDate(pack, dateStr)) return 'pinned';
+        if (isPackActiveOnDate(pack, dateStr)) return 'recurring';
+        return 'none';
+    }
+
+    if (spotlightInfo.type === 'adhoc' && spotlightInfo.group) {
+        const matched = spotlightInfo.group.occurrences.some(o => o.dateStr === dateStr);
+        return matched ? 'pinned' : 'none';
+    }
+
+    return 'none';
+}
 // In-memory expand/collapse overrides for nested checklist trees (key -> boolean)
 const treeExpandState = {};
 const draftTreeExpandState = {};

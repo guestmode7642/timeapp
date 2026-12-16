@@ -28,6 +28,10 @@ function pushModalHistory(modalName) {
 }
 
 function closeTopModal(fromPopState = false) {
+    if (typeof calEditAdHocState !== 'undefined' && calEditAdHocState) {
+        closeCalEditAdHocModal(fromPopState);
+        return true;
+    }
     if (typeof quickSubModalState !== 'undefined' && quickSubModalState) {
         closeQuickSubItemModal(fromPopState);
         return true;
@@ -265,6 +269,9 @@ function setCalendarViewMode(mode) {
     } else {
         calendarViewMode = 'discipline';
         selectedDatesSet.clear();
+    }
+    if (calendarViewMode !== 'checklists') {
+        calendarSpotlight = null;
     }
     localStorage.setItem('timeLedgerCalMode', calendarViewMode);
     renderCalendarMatrix();
@@ -1964,7 +1971,337 @@ function assignIndividualCheckToSelectedDates() {
     renderCalendarMatrix();
     showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
 }
+// ==========================================================================
+// V12: CALENDAR CHECKLIST DIRECTORY, SPOTLIGHT, DETACH & INLINE EDIT/MOVE
+// ==========================================================================
 
+let calEditAdHocState = null; // { mode: 'single' | 'group', dateStr?, itemId?, groupId? }
+
+function setCalendarDirFilter(filter) {
+    calendarDirFilter = (filter === 'packs' || filter === 'individual') ? filter : 'all';
+    renderCalendarChecklistDirectory();
+}
+
+function toggleCalendarSpotlight(type, id) {
+    if (calendarSpotlight && calendarSpotlight.type === type && calendarSpotlight.id === id) {
+        calendarSpotlight = null;
+    } else {
+        calendarSpotlight = { type, id };
+    }
+    renderCalendarMatrix();
+    if (calendarSpotlight) {
+        const grid = document.getElementById('calendarGridView');
+        if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function clearCalendarSpotlight() {
+    calendarSpotlight = null;
+    renderCalendarMatrix();
+}
+
+function selectSpotlightedDates() {
+    const info = resolveActiveSpotlightInfo();
+    if (!info) return;
+    const startStr = appData.tenure.start;
+    const endStr = appData.tenure.end;
+    if (!startStr || !endStr) return;
+
+    const startDate = new Date(startStr);
+    let curr = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+    const end = new Date(endStr);
+
+    selectedDatesSet.clear();
+    while (curr < end) {
+        const key = getLocalDateKey(curr);
+        const match = getSpotlightMatchForDate(key, info);
+        if (match === 'pinned' || match === 'recurring') {
+            selectedDatesSet.add(key);
+        }
+        curr.setDate(curr.getDate() + 1);
+    }
+    renderCalendarMatrix();
+    showQuickToast(`Selected ${selectedDatesSet.size} highlighted date(s)`);
+}
+
+function toggleCalendarDateSelection(dateStr) {
+    if (!dateStr) return;
+    if (selectedDatesSet.has(dateStr)) {
+        selectedDatesSet.delete(dateStr);
+    } else {
+        selectedDatesSet.add(dateStr);
+    }
+    renderCalendarMatrix();
+    const strip = document.getElementById('calSelectedDateSummaryBox');
+    if (strip && !strip.classList.contains('hidden')) {
+        strip.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+}
+
+function jumpToEditChecklistPack(packId) {
+    switchTab('tasks');
+    switchTasksSubtab('packs');
+    editChecklistPack(packId);
+}
+
+function unpinPackFromDate(packId, dateStr) {
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !pack.schedule || !Array.isArray(pack.schedule.specificDates)) return;
+    pack.schedule.specificDates = pack.schedule.specificDates.filter(d => d !== dateStr);
+    saveData();
+    showQuickToast(`Detached "${pack.name}" from ${formatShortDateChip(dateStr)}`);
+}
+
+function unpinPackFromSelectedDates(packId) {
+    if (selectedDatesSet.size === 0) return;
+    ensureChecklistCollections(appData);
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack || !pack.schedule || !Array.isArray(pack.schedule.specificDates)) return;
+
+    const before = pack.schedule.specificDates.length;
+    pack.schedule.specificDates = pack.schedule.specificDates.filter(d => !selectedDatesSet.has(d));
+    const removed = before - pack.schedule.specificDates.length;
+    saveData();
+    showQuickToast(`Detached "${pack.name}" from ${removed} date(s)`);
+}
+
+function detachAdHocCheckFromDate(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    if (hasSubItems(found.item) && !confirm(`Remove "${found.item.title}" and its sub-checklists from ${formatShortDateChip(dateStr)}?`)) {
+        return;
+    }
+
+    removeItemFromTree(list, itemId);
+    if (list.length === 0) {
+        delete appData.adHocChecklists[dateStr];
+    }
+    saveData();
+    showQuickToast(`Detached "${found.item.title}" from ${formatShortDateChip(dateStr)}`);
+}
+
+function deleteGroupedAdHocCheck(groupId) {
+    const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
+    if (!group) return;
+    const count = group.occurrences.length;
+    const msg = count === 1
+        ? `Delete "${group.title}" from ${formatShortDateChip(group.occurrences[0].dateStr)}?`
+        : `Detach "${group.title}" from all ${count} dates?`;
+    if (!confirm(msg)) return;
+
+    group.occurrences.forEach(({ dateStr, item }) => {
+        const list = appData.adHocChecklists[dateStr];
+        if (!Array.isArray(list)) return;
+        appData.adHocChecklists[dateStr] = list.filter(it => it.id !== item.id);
+        if (appData.adHocChecklists[dateStr].length === 0) {
+            delete appData.adHocChecklists[dateStr];
+        }
+    });
+
+    if (calendarSpotlight && calendarSpotlight.type === 'adhoc' && calendarSpotlight.id === groupId) {
+        calendarSpotlight = null;
+    }
+    saveData();
+    showQuickToast(`Removed "${group.title}" (${count} date${count === 1 ? '' : 's'})`);
+}
+
+function copyGroupedAdHocToSelectedDates(groupId) {
+    if (selectedDatesSet.size === 0) {
+        alert('Please select at least one date on the calendar first.');
+        return;
+    }
+    const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
+    if (!group || group.occurrences.length === 0) return;
+
+    const templateItem = group.occurrences[0].item;
+    const existingDates = new Set(group.occurrences.map(o => o.dateStr));
+    let addedCount = 0;
+    const nowTs = Date.now();
+
+    selectedDatesSet.forEach(dateKey => {
+        if (existingDates.has(dateKey)) return;
+        if (!Array.isArray(appData.adHocChecklists[dateKey])) {
+            appData.adHocChecklists[dateKey] = [];
+        }
+        appData.adHocChecklists[dateKey].push({
+            id: `adhoc_${nowTs}_${addedCount}_${Math.random().toString(36).substring(2, 5)}`,
+            title: templateItem.title,
+            description: templateItem.description || '',
+            kind: getItemKind(templateItem),
+            weight: getItemWeight(templateItem),
+            done: false,
+            slipped: false,
+            slipNote: '',
+            countInDiscipline: templateItem.countInDiscipline !== false,
+            subItems: hasSubItems(templateItem) ? cloneChecklistTreeFresh(templateItem.subItems, 'boolean', 'sub') : []
+        });
+        addedCount++;
+    });
+
+    selectedDatesSet.clear();
+    if (addedCount === 0) {
+        showQuickToast(`"${group.title}" is already on all selected dates`);
+        renderCalendarMatrix();
+        return;
+    }
+    saveData();
+    showQuickToast(`✅ Added "${group.title}" to ${addedCount} new date(s)`);
+}
+
+function openCalEditSingleAdHoc(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    const item = found.item;
+
+    calEditAdHocState = { mode: 'single', dateStr, itemId };
+
+    document.getElementById('calEditAdHocTitle').innerText = '✏️ Edit / Move Date Check';
+    document.getElementById('calEditAdHocSub').innerText = `Attached to ${formatDateKeyReadable(dateStr)}. Change the date below to move it.`;
+    document.getElementById('calEditAdHocName').value = item.title || '';
+    document.getElementById('calEditAdHocDesc').value = item.description || '';
+    document.getElementById('calEditAdHocDateWrap').classList.remove('hidden');
+    document.getElementById('calEditAdHocDate').value = dateStr;
+    document.getElementById('calEditAdHocKind').value = getItemKind(item);
+    document.getElementById('calEditAdHocWeight').value = String(getItemWeight(item));
+    document.getElementById('calEditAdHocDiscipline').checked = (item.countInDiscipline !== false);
+
+    const isParent = hasSubItems(item);
+    document.getElementById('calEditAdHocLeafRow').classList.toggle('hidden', isParent);
+    document.getElementById('calEditAdHocParentHint').classList.toggle('hidden', !isParent);
+
+    document.getElementById('calEditAdHocModal').classList.remove('hidden');
+    pushModalHistory('calEditAdHoc');
+    document.getElementById('calEditAdHocName').focus();
+}
+
+function openCalEditGroupAdHoc(groupId) {
+    const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
+    if (!group) return;
+
+    calEditAdHocState = { mode: 'group', groupId };
+
+    document.getElementById('calEditAdHocTitle').innerText = `✏️ Edit Across ${group.occurrences.length} Dates`;
+    document.getElementById('calEditAdHocSub').innerText = `Updates this check on all ${group.occurrences.length} attached dates (completion status stays preserved).`;
+    document.getElementById('calEditAdHocName').value = group.title || '';
+    document.getElementById('calEditAdHocDesc').value = group.description || '';
+    document.getElementById('calEditAdHocDateWrap').classList.add('hidden');
+    document.getElementById('calEditAdHocKind').value = group.kind;
+    document.getElementById('calEditAdHocWeight').value = String(group.weight);
+    document.getElementById('calEditAdHocDiscipline').checked = group.countInDiscipline;
+
+    document.getElementById('calEditAdHocLeafRow').classList.toggle('hidden', group.hasSubItems);
+    document.getElementById('calEditAdHocParentHint').classList.toggle('hidden', !group.hasSubItems);
+
+    document.getElementById('calEditAdHocModal').classList.remove('hidden');
+    pushModalHistory('calEditAdHoc');
+    document.getElementById('calEditAdHocName').focus();
+}
+
+function closeCalEditAdHocModal(fromPopState = false) {
+    calEditAdHocState = null;
+    const modal = document.getElementById('calEditAdHocModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'calEditAdHoc') {
+        history.back();
+    }
+}
+
+function handleCalEditAdHocBackdropClick(event) {
+    if (event.target && event.target.id === 'calEditAdHocModal') {
+        closeCalEditAdHocModal();
+    }
+}
+
+function handleCalEditAdHocSubmit(e) {
+    e.preventDefault();
+    if (!calEditAdHocState) return;
+
+    const title = (document.getElementById('calEditAdHocName')?.value || '').trim();
+    const description = (document.getElementById('calEditAdHocDesc')?.value || '').trim();
+    const kind = (document.getElementById('calEditAdHocKind')?.value === 'avoid') ? 'avoid' : 'do';
+    const weight = normalizeWeight(document.getElementById('calEditAdHocWeight')?.value || 1);
+    const countInDiscipline = document.getElementById('calEditAdHocDiscipline')
+        ? document.getElementById('calEditAdHocDiscipline').checked
+        : true;
+
+    if (!title) return;
+    ensureChecklistCollections(appData);
+
+    if (calEditAdHocState.mode === 'single') {
+        const { dateStr, itemId } = calEditAdHocState;
+        const newDateStr = (document.getElementById('calEditAdHocDate')?.value || dateStr).trim();
+        const list = appData.adHocChecklists[dateStr] || [];
+        const idx = list.findIndex(it => it.id === itemId);
+        if (idx === -1) {
+            closeCalEditAdHocModal();
+            return;
+        }
+        const item = list[idx];
+        item.title = title;
+        item.description = description;
+        if (!hasSubItems(item)) {
+            item.kind = kind;
+            item.weight = weight;
+        }
+        item.countInDiscipline = countInDiscipline;
+
+        let movedMsg = '✅ Check updated';
+        if (newDateStr && newDateStr !== dateStr) {
+            list.splice(idx, 1);
+            if (list.length === 0) delete appData.adHocChecklists[dateStr];
+            if (!Array.isArray(appData.adHocChecklists[newDateStr])) {
+                appData.adHocChecklists[newDateStr] = [];
+            }
+            appData.adHocChecklists[newDateStr].push(item);
+            if (selectedDatesSet.has(dateStr)) {
+                selectedDatesSet.delete(dateStr);
+                selectedDatesSet.add(newDateStr);
+            }
+            movedMsg = `📅 Moved "${title}" to ${formatShortDateChip(newDateStr)}`;
+        }
+
+        closeCalEditAdHocModal();
+        saveData();
+        showQuickToast(movedMsg);
+        return;
+    }
+
+    if (calEditAdHocState.mode === 'group') {
+        const { groupId } = calEditAdHocState;
+        const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
+        if (!group) {
+            closeCalEditAdHocModal();
+            return;
+        }
+        const wasSpotlighted = Boolean(calendarSpotlight && calendarSpotlight.type === 'adhoc' && calendarSpotlight.id === groupId);
+        let newGroupId = groupId;
+
+        group.occurrences.forEach(({ item }) => {
+            item.title = title;
+            item.description = description;
+            if (!hasSubItems(item)) {
+                item.kind = kind;
+                item.weight = weight;
+            }
+            item.countInDiscipline = countInDiscipline;
+            newGroupId = makeSafeGroupId(makeAdHocRawGroupKey(item));
+        });
+
+        if (wasSpotlighted) {
+            calendarSpotlight = { type: 'adhoc', id: newGroupId };
+        }
+
+        const count = group.occurrences.length;
+        closeCalEditAdHocModal();
+        saveData();
+        showQuickToast(`✅ Updated "${title}" on ${count} date(s)`);
+    }
+}
 // --- Action Task -> Today's Quick Check Bridge (preserves nested sub-checklists!) ---
 function sendQueueTaskToTodayCheck(taskId) {
     const task = (appData.tasksQueue || []).find(t => t.id === taskId);

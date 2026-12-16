@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=9">
+    <link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body>
 
@@ -957,8 +957,9 @@
                         <!-- Repeatable Recursive Checklist Builder -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items (Optional — supports + Sub)</span>
+                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items <span id="blockDraftChecklistCount" class="font-mono" style="color:var(--accent-cyan);"></span></span>
                                 <div class="btn-row">
+                                    <button type="button" id="toggleBlockChecklistCollapseBtn" onclick="toggleBlockDraftChecklistSection()" class="btn btn-secondary btn-sm hidden" title="Collapse or expand checklist items">▾ Collapse</button>
                                     <button type="button" id="copyDraftChecklistBtn" onclick="copyDraftChecklist()" class="btn btn-secondary btn-sm hidden" title="Copy these checklist items">📋 Copy</button>
                                     <button type="button" id="pasteDraftChecklistBtn" onclick="handlePasteDraftChecklistClick()" class="btn btn-secondary btn-sm hidden" title="Paste copied checklist items">📥 Paste</button>
                                     <button type="button" id="pushDraftChecklistBtn" onclick="openPushChecklistModal()" class="btn btn-copy btn-sm hidden" title="Push this checklist to matching blocks in other templates">📤 Push</button>
@@ -1401,8 +1402,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=9"></script>
-    <script src="render.js?v=9"></script>
-    <script src="handlers.js?v=9"></script>
+    <script src="state.js?v=10"></script>
+    <script src="render.js?v=10"></script>
+    <script src="handlers.js?v=10"></script>
 </body>
 </html>

@@ -82,6 +82,15 @@ let activeTasksSubtab = localStorage.getItem('timeLedgerTasksSubtab') || 'action
 
 // In-memory expand/collapse overrides for nested checklist trees (key -> boolean)
 const treeExpandState = {};
+const draftTreeExpandState = {};
+let isBlockDraftChecklistCollapsed = false;
+
+function isDraftTreeNodeExpanded(scopeKey, itemId) {
+    const key = `${scopeKey}::${itemId}`;
+    return Object.prototype.hasOwnProperty.call(draftTreeExpandState, key)
+        ? Boolean(draftTreeExpandState[key])
+        : true;
+}
 
 function hasMeaningfulLocalData(data) {
     if (!data || typeof data !== 'object') return false;
@@ -271,6 +280,7 @@ function cloneChecklistTreeFresh(items, mode = 'dated', idPrefix = 'chk') {
             cloned.createdAt = todayKey;
             cloned.completedDates = [];
             cloned.slippedDates = [];
+            cloned.ignoredDates = [];
             cloned.slipNotes = {};
         } else {
             cloned.done = false;
@@ -303,6 +313,7 @@ function cloneChecklistTreePreserveHistory(items, mode = 'dated') {
         if (mode === 'dated') {
             cloned.completedDates = Array.isArray(c.completedDates) ? [...c.completedDates] : [];
             cloned.slippedDates = Array.isArray(c.slippedDates) ? [...c.slippedDates] : [];
+            cloned.ignoredDates = Array.isArray(c.ignoredDates) ? [...c.ignoredDates] : [];
             cloned.slipNotes = (c.slipNotes && typeof c.slipNotes === 'object') ? { ...c.slipNotes } : {};
         } else {
             cloned.done = Boolean(c.done);
@@ -324,6 +335,7 @@ function mergeChecklistTreeHistoryByTitle(oldItems, newItems) {
         if (prev) {
             item.completedDates = Array.isArray(prev.completedDates) ? [...prev.completedDates] : [];
             item.slippedDates = Array.isArray(prev.slippedDates) ? [...prev.slippedDates] : [];
+            item.ignoredDates = Array.isArray(prev.ignoredDates) ? [...prev.ignoredDates] : [];
             item.slipNotes = (prev.slipNotes && typeof prev.slipNotes === 'object') ? { ...prev.slipNotes } : {};
             item.createdAt = prev.createdAt || item.createdAt || getLocalDateKey();
             if (hasSubItems(item) && hasSubItems(prev)) {
@@ -332,6 +344,35 @@ function mergeChecklistTreeHistoryByTitle(oldItems, newItems) {
         }
         return item;
     });
+}
+
+function isItemIgnoredOnDate(item, dateStr) {
+    if (!item || !dateStr) return false;
+    return Array.isArray(item.ignoredDates) && item.ignoredDates.includes(dateStr);
+}
+
+function isNodeOrAncestorIgnoredOnDate(rootItems, targetId, dateStr) {
+    if (!Array.isArray(rootItems) || !targetId || !dateStr) return false;
+    const found = findItemInTree(rootItems, targetId);
+    if (!found) return false;
+    if (isItemIgnoredOnDate(found.item, dateStr)) return true;
+    return (found.ancestors || []).some(anc => isItemIgnoredOnDate(anc, dateStr));
+}
+
+function collectIgnoredItemsInTree(items, dateStr, parentPath = '') {
+    const out = [];
+    if (!Array.isArray(items) || !dateStr) return out;
+    items.forEach(it => {
+        const label = parentPath ? `${parentPath} › ${it.title}` : it.title;
+        if (isItemIgnoredOnDate(it, dateStr)) {
+            out.push({ item: it, label, isParent: hasSubItems(it) });
+            return;
+        }
+        if (hasSubItems(it)) {
+            collectIgnoredItemsInTree(it.subItems, dateStr, label).forEach(x => out.push(x));
+        }
+    });
+    return out;
 }
 
 function getEffectiveItemSchedule(item, inheritedSchedule) {
@@ -361,6 +402,35 @@ function getActivePackNodesForDate(pack, items, dateStr, inheritedSchedule = nul
     return items.filter(item => isPackNodeActiveOnDate(pack, item, dateStr, baseSch));
 }
 
+function makeIgnoredEvalNode(item) {
+    return {
+        item,
+        isLeaf: !hasSubItems(item),
+        isIgnored: true,
+        kind: hasSubItems(item) ? 'parent' : getItemKind(item),
+        weight: 0,
+        counted: false,
+        isDone: true,
+        isSlipped: false,
+        isPartial: false,
+        hasDoLeaves: false,
+        allDoDone: true,
+        someDoDone: false,
+        totalLeaves: 0,
+        doneLeaves: 0,
+        doLeavesCount: 0,
+        doDoneCount: 0,
+        avoidLeavesCount: 0,
+        avoidSlippedCount: 0,
+        doTotalWeight: 0,
+        doEarnedWeight: 0,
+        displayWeight: 0,
+        earnedDisplayWeight: 0,
+        totalLeafWeightAll: 0,
+        children: []
+    };
+}
+
 // Evaluates any tree node (leaf or arbitrary-depth parent) and rolls up completion & leaf weights
 function evaluateChecklistTreeNode(item, opts = {}) {
     const mode = opts.mode || 'dated'; // 'dated' | 'boolean'
@@ -369,130 +439,139 @@ function evaluateChecklistTreeNode(item, opts = {}) {
     const parentCounted = opts.parentCounted !== false;
     const inheritedSchedule = opts.inheritedSchedule || (pack ? pack.schedule : null);
 
+    if (mode === 'dated' && isItemIgnoredOnDate(item, dateStr)) {
+        return makeIgnoredEvalNode(item);
+    }
+
     const selfCounted = parentCounted && (item.countInDiscipline !== false);
     const effSchedule = pack ? getEffectiveItemSchedule(item, inheritedSchedule) : null;
 
-    let activeSubItems = [];
     if (hasSubItems(item)) {
-        activeSubItems = pack
+        const activeSubItems = pack
             ? getActivePackNodesForDate(pack, item.subItems, dateStr, effSchedule)
             : item.subItems;
-    }
 
-    // Leaf node (no active sub-checklists)
-    if (activeSubItems.length === 0) {
-        const kind = getItemKind(item);
-        const weight = getItemWeight(item);
-        const isSlipped = kind === 'avoid' && (
-            mode === 'dated'
-                ? (Array.isArray(item.slippedDates) && item.slippedDates.includes(dateStr))
-                : Boolean(item.slipped)
-        );
-        const isDone = kind === 'avoid'
-            ? !isSlipped
-            : (mode === 'dated'
-                ? (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr))
-                : Boolean(item.done));
+        const childEvals = activeSubItems
+            .map(child =>
+                evaluateChecklistTreeNode(child, {
+                    mode,
+                    dateStr,
+                    pack,
+                    parentCounted: selfCounted,
+                    inheritedSchedule: effSchedule
+                })
+            )
+            .filter(ce => !ce.isIgnored && ce.totalLeaves > 0);
+
+        // If every child inside a parent is ignored/inactive today, treat parent as ignored (never as a leaf)
+        if (childEvals.length === 0) {
+            return makeIgnoredEvalNode(item);
+        }
+
+        let totalLeaves = 0;
+        let doneLeaves = 0;
+        let doLeavesCount = 0;
+        let doDoneCount = 0;
+        let avoidLeavesCount = 0;
+        let avoidSlippedCount = 0;
+        let doTotalWeight = 0;
+        let doEarnedWeight = 0;
+        let displayWeight = 0;
+        let earnedDisplayWeight = 0;
+        let totalLeafWeightAll = 0;
+
+        childEvals.forEach(ce => {
+            totalLeaves += ce.totalLeaves;
+            doneLeaves += ce.doneLeaves;
+            doLeavesCount += ce.doLeavesCount;
+            doDoneCount += ce.doDoneCount;
+            avoidLeavesCount += ce.avoidLeavesCount;
+            avoidSlippedCount += ce.avoidSlippedCount;
+            doTotalWeight += ce.doTotalWeight;
+            doEarnedWeight += ce.doEarnedWeight;
+            displayWeight += ce.displayWeight;
+            earnedDisplayWeight += ce.earnedDisplayWeight;
+            totalLeafWeightAll += ce.totalLeafWeightAll;
+        });
+
+        const isDone = totalLeaves > 0 && doneLeaves === totalLeaves;
+        const isSlipped = avoidSlippedCount > 0;
+        const hasDoLeaves = doLeavesCount > 0;
+        const allDoDone = hasDoLeaves && doDoneCount === doLeavesCount;
+        const someDoDone = doDoneCount > 0 && doDoneCount < doLeavesCount;
+        const isPartial = !isDone && (doneLeaves > 0 || someDoDone);
 
         return {
             item,
-            isLeaf: true,
-            kind,
-            weight,
+            isLeaf: false,
+            isIgnored: false,
+            kind: 'parent',
+            weight: totalLeafWeightAll,
             counted: selfCounted,
             isDone,
             isSlipped,
-            isPartial: false,
-            hasDoLeaves: kind === 'do',
-            allDoDone: kind === 'do' ? isDone : true,
-            someDoDone: false,
-            totalLeaves: 1,
-            doneLeaves: isDone ? 1 : 0,
-            doLeavesCount: kind === 'do' ? 1 : 0,
-            doDoneCount: (kind === 'do' && isDone) ? 1 : 0,
-            avoidLeavesCount: kind === 'avoid' ? 1 : 0,
-            avoidSlippedCount: isSlipped ? 1 : 0,
-            doTotalWeight: (selfCounted && kind === 'do') ? weight : 0,
-            doEarnedWeight: (selfCounted && kind === 'do' && isDone) ? weight : 0,
-            displayWeight: kind === 'do' ? weight : 0,
-            earnedDisplayWeight: (kind === 'do' && isDone) ? weight : 0,
-            totalLeafWeightAll: weight,
-            children: []
+            isPartial,
+            hasDoLeaves,
+            allDoDone,
+            someDoDone,
+            totalLeaves,
+            doneLeaves,
+            doLeavesCount,
+            doDoneCount,
+            avoidLeavesCount,
+            avoidSlippedCount,
+            doTotalWeight,
+            doEarnedWeight,
+            displayWeight,
+            earnedDisplayWeight,
+            totalLeafWeightAll,
+            children: childEvals
         };
     }
 
-    // Parent container node (rolls up active children recursively)
-    const childEvals = activeSubItems.map(child =>
-        evaluateChecklistTreeNode(child, {
-            mode,
-            dateStr,
-            pack,
-            parentCounted: selfCounted,
-            inheritedSchedule: effSchedule
-        })
+    // Leaf node (no sub-checklists)
+    const kind = getItemKind(item);
+    const weight = getItemWeight(item);
+    const isSlipped = kind === 'avoid' && (
+        mode === 'dated'
+            ? (Array.isArray(item.slippedDates) && item.slippedDates.includes(dateStr))
+            : Boolean(item.slipped)
     );
-
-    let totalLeaves = 0;
-    let doneLeaves = 0;
-    let doLeavesCount = 0;
-    let doDoneCount = 0;
-    let avoidLeavesCount = 0;
-    let avoidSlippedCount = 0;
-    let doTotalWeight = 0;
-    let doEarnedWeight = 0;
-    let displayWeight = 0;
-    let earnedDisplayWeight = 0;
-    let totalLeafWeightAll = 0;
-
-    childEvals.forEach(ce => {
-        totalLeaves += ce.totalLeaves;
-        doneLeaves += ce.doneLeaves;
-        doLeavesCount += ce.doLeavesCount;
-        doDoneCount += ce.doDoneCount;
-        avoidLeavesCount += ce.avoidLeavesCount;
-        avoidSlippedCount += ce.avoidSlippedCount;
-        doTotalWeight += ce.doTotalWeight;
-        doEarnedWeight += ce.doEarnedWeight;
-        displayWeight += ce.displayWeight;
-        earnedDisplayWeight += ce.earnedDisplayWeight;
-        totalLeafWeightAll += ce.totalLeafWeightAll;
-    });
-
-    const isDone = totalLeaves > 0 && doneLeaves === totalLeaves;
-    const isSlipped = avoidSlippedCount > 0;
-    const hasDoLeaves = doLeavesCount > 0;
-    const allDoDone = hasDoLeaves && doDoneCount === doLeavesCount;
-    const someDoDone = doDoneCount > 0 && doDoneCount < doLeavesCount;
-    const isPartial = !isDone && (doneLeaves > 0 || someDoDone);
+    const isDone = kind === 'avoid'
+        ? !isSlipped
+        : (mode === 'dated'
+            ? (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr))
+            : Boolean(item.done));
 
     return {
         item,
-        isLeaf: false,
-        kind: 'parent',
-        weight: totalLeafWeightAll,
+        isLeaf: true,
+        isIgnored: false,
+        kind,
+        weight,
         counted: selfCounted,
         isDone,
         isSlipped,
-        isPartial,
-        hasDoLeaves,
-        allDoDone,
-        someDoDone,
-        totalLeaves,
-        doneLeaves,
-        doLeavesCount,
-        doDoneCount,
-        avoidLeavesCount,
-        avoidSlippedCount,
-        doTotalWeight,
-        doEarnedWeight,
-        displayWeight,
-        earnedDisplayWeight,
-        totalLeafWeightAll,
-        children: childEvals
+        isPartial: false,
+        hasDoLeaves: kind === 'do',
+        allDoDone: kind === 'do' ? isDone : true,
+        someDoDone: false,
+        totalLeaves: 1,
+        doneLeaves: isDone ? 1 : 0,
+        doLeavesCount: kind === 'do' ? 1 : 0,
+        doDoneCount: (kind === 'do' && isDone) ? 1 : 0,
+        avoidLeavesCount: kind === 'avoid' ? 1 : 0,
+        avoidSlippedCount: isSlipped ? 1 : 0,
+        doTotalWeight: (selfCounted && kind === 'do') ? weight : 0,
+        doEarnedWeight: (selfCounted && kind === 'do' && isDone) ? weight : 0,
+        displayWeight: kind === 'do' ? weight : 0,
+        earnedDisplayWeight: (kind === 'do' && isDone) ? weight : 0,
+        totalLeafWeightAll: weight,
+        children: []
     };
 }
 
-// Flattens ONLY active leaf nodes for Discipline scoring & summary totals
+// Flattens ONLY active, non-ignored leaf nodes for Discipline scoring & summary totals
 function collectActiveLeavesFromTree(items, opts, buildEntry) {
     const out = [];
     if (!Array.isArray(items)) return out;
@@ -508,60 +587,63 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
         : items;
 
     activeItems.forEach(item => {
+        if (mode === 'dated' && isItemIgnoredOnDate(item, dateStr)) return;
+
         const selfCounted = parentCounted && (item.countInDiscipline !== false);
         const effSchedule = pack ? getEffectiveItemSchedule(item, inheritedSchedule) : null;
 
-        let activeChildren = [];
         if (hasSubItems(item)) {
-            activeChildren = pack
+            const activeChildren = pack
                 ? getActivePackNodesForDate(pack, item.subItems, dateStr, effSchedule)
                 : item.subItems;
+
+            if (activeChildren.length > 0) {
+                collectActiveLeavesFromTree(
+                    activeChildren,
+                    {
+                        mode,
+                        dateStr,
+                        pack,
+                        parentCounted: selfCounted,
+                        inheritedSchedule: effSchedule
+                    },
+                    buildEntry
+                ).forEach(e => out.push(e));
+            }
+            return;
         }
 
-        if (activeChildren.length > 0) {
-            const nested = collectActiveLeavesFromTree(
-                activeChildren,
-                {
-                    mode,
-                    dateStr,
-                    pack,
-                    parentCounted: selfCounted,
-                    inheritedSchedule: effSchedule
-                },
-                buildEntry
-            );
-            nested.forEach(e => out.push(e));
-        } else {
-            const kind = getItemKind(item);
-            const isSlipped = kind === 'avoid' && (
-                mode === 'dated'
-                    ? (Array.isArray(item.slippedDates) && item.slippedDates.includes(dateStr))
-                    : Boolean(item.slipped)
-            );
-            const isDone = kind === 'avoid'
-                ? !isSlipped
-                : (mode === 'dated'
-                    ? (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr))
-                    : Boolean(item.done));
+        const kind = getItemKind(item);
+        const isSlipped = kind === 'avoid' && (
+            mode === 'dated'
+                ? (Array.isArray(item.slippedDates) && item.slippedDates.includes(dateStr))
+                : Boolean(item.slipped)
+        );
+        const isDone = kind === 'avoid'
+            ? !isSlipped
+            : (mode === 'dated'
+                ? (Array.isArray(item.completedDates) && item.completedDates.includes(dateStr))
+                : Boolean(item.done));
 
-            out.push(buildEntry(item, {
-                kind,
-                weight: getItemWeight(item),
-                countInDiscipline: selfCounted,
-                isDone,
-                isSlipped
-            }));
-        }
+        out.push(buildEntry(item, {
+            kind,
+            weight: getItemWeight(item),
+            countInDiscipline: selfCounted,
+            isDone,
+            isSlipped
+        }));
     });
 
     return out;
 }
 
-// Recursively checks/unchecks all active 'do' leaves under a node (Avoid guardrails stay protected)
+// Recursively checks/unchecks all active, non-ignored 'do' leaves under a node (Avoid guardrails stay protected)
 function toggleTreeNodeDoState(item, targetChecked, opts = {}) {
     if (!item) return;
     const mode = opts.mode || 'dated';
     const dateStr = opts.dateStr || getEffectiveViewDateStr();
+    if (mode === 'dated' && isItemIgnoredOnDate(item, dateStr)) return;
+
     const pack = opts.pack || null;
     const inheritedSchedule = opts.inheritedSchedule || (pack ? pack.schedule : null);
     const effSchedule = pack ? getEffectiveItemSchedule(item, inheritedSchedule) : null;
@@ -967,6 +1049,17 @@ function calculateItemStreak(context, upToDateStr = getLocalDateKey()) {
         return false;
     };
 
+    let rootTreeList = null;
+    if (context.source === 'pack' && context.pack) {
+        rootTreeList = context.pack.items || [];
+    } else if (context.source === 'template' && context.tplId) {
+        const tplObj = (appData.templates || []).find(t => t.id === context.tplId);
+        const blkObj = tplObj && Array.isArray(tplObj.blocks)
+            ? tplObj.blocks.find(b => Boolean(findItemInTree(b.checklist || [], item.id)))
+            : null;
+        if (blkObj) rootTreeList = blkObj.checklist || [];
+    }
+
     let streak = 0;
     let cursor = capDate;
 
@@ -974,6 +1067,12 @@ function calculateItemStreak(context, upToDateStr = getLocalDateKey()) {
         if (minStartDate && cursor < minStartDate) break;
 
         if (isActiveOn(cursor)) {
+            // Ignored dates freeze the streak without breaking or inflating it
+            if (rootTreeList && isNodeOrAncestorIgnoredOnDate(rootTreeList, item.id, cursor)) {
+                cursor = shiftDateKey(cursor, -1);
+                continue;
+            }
+
             if (isParent) {
                 const ev = evaluateChecklistTreeNode(item, {
                     mode: 'dated',
@@ -981,6 +1080,10 @@ function calculateItemStreak(context, upToDateStr = getLocalDateKey()) {
                     pack: context.pack || null,
                     inheritedSchedule
                 });
+                if (ev.isIgnored || ev.totalLeaves === 0) {
+                    cursor = shiftDateKey(cursor, -1);
+                    continue;
+                }
                 if (ev.isDone && !ev.isSlipped) {
                     streak++;
                 } else {

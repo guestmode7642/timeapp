@@ -3374,3 +3374,97 @@ textarea.form-input {
         justify-content: space-between;
     }
 }
+/* ==========================================================================
+   V10: MULTIPLIER DISCIPLINE TOGGLE, DRAFT COLLAPSE & IGNORE-FOR-DAY UI
+   ========================================================================== */
+
+.discipline-toggle-pill {
+    font-family: var(--font-mono);
+}
+
+.discipline-toggle-pill.is-heavy {
+    border-color: rgba(251, 113, 133, 0.58);
+    background: rgba(244, 63, 94, 0.22);
+    color: #fecdd3;
+}
+
+.discipline-toggle-pill.is-off {
+    text-decoration: line-through;
+    opacity: 0.72;
+}
+
+.btn-ignore-day {
+    background: rgba(51, 65, 85, 0.52);
+    color: var(--text-muted);
+    border: 1px solid var(--border-subtle);
+    font-family: var(--font-sans);
+    font-size: 0.76rem;
+    font-weight: 800;
+    padding: 0.24rem 0.5rem;
+    border-radius: 0.44rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.btn-ignore-day:hover {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(251, 191, 36, 0.55);
+    color: #fef3c7;
+}
+
+.ignored-items-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-top: 0.45rem;
+    padding-top: 0.45rem;
+    border-top: 1px dashed var(--border-subtle);
+}
+
+.ignored-strip-label {
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.ignored-item-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    background: rgba(30, 41, 59, 0.75);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    padding: 0.16rem 0.5rem;
+    border-radius: 999px;
+}
+
+.ignored-item-chip button {
+    border: none;
+    background: transparent;
+    color: var(--accent-cyan);
+    font-weight: 800;
+    cursor: pointer;
+    padding: 0 0.1rem;
+    line-height: 1;
+}
+
+.ignored-item-chip button:hover {
+    color: #ffffff;
+}
+
+.checklist-ignored-banner {
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.6rem;
+    background: rgba(51, 65, 85, 0.32);
+    border: 1px dashed rgba(148, 163, 184, 0.4);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-align: center;
+}

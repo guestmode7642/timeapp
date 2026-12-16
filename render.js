@@ -53,8 +53,26 @@ function getSubTreeDepthClass(depth) {
     return '';
 }
 
+function renderIgnoredItemsStripHtml(ignoredEntries, layer, refA, refB, dateStr) {
+    if (!Array.isArray(ignoredEntries) || ignoredEntries.length === 0) return '';
+    const chips = ignoredEntries.map(entry => `
+        <span class="ignored-item-chip" title="Ignored for ${escapeHtml(dateStr)} only — click ↩ to restore">
+            <span>⊘ ${escapeHtml(entry.label)}</span>
+            <button type="button" onclick="toggleIgnoreChecklistItem('${layer}', '${refA}', '${refB}', '${entry.item.id}', '${dateStr}')" title="Restore for ${escapeHtml(dateStr)}">↩</button>
+        </span>
+    `).join('');
+    return `
+        <div class="ignored-items-strip">
+            <span class="ignored-strip-label">Ignored (${ignoredEntries.length}):</span>
+            ${chips}
+        </div>
+    `;
+}
+
 function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
     if (!Array.isArray(evalNodes) || evalNodes.length === 0) return '';
+    const visibleNodes = evalNodes.filter(ev => !ev.isIgnored);
+    if (visibleNodes.length === 0) return '';
 
     const {
         layer = 'adhoc',      // 'action_task' | 'adhoc' | 'pack' | 'template'
@@ -68,6 +86,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         showEdit = false,
         showDelete = false,
         showAdHocDiscToggle = false,
+        showIgnoreDay = (layer === 'pack' || layer === 'template'),
         sortableRoots = false,
         modalEditMode = false,
         inheritedSchedule = null
@@ -75,7 +94,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
 
     const baseSchedule = inheritedSchedule || (pack ? pack.schedule : null);
 
-    return evalNodes.map((ev, idx) => {
+    return visibleNodes.map((ev, idx) => {
         const item = ev.item;
         const isRootSortable = sortableRoots && depth === 0;
         const depthTagHtml = depth >= 3
@@ -84,7 +103,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         const customSchBadge = (layer === 'pack' && item.schedule && item.schedule.type)
             ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(item.schedule))}</span>`
             : '';
-        const notScoredBadge = !ev.counted
+        const notScoredBadge = (!ev.counted && !(layer === 'adhoc' && showAdHocDiscToggle))
             ? `<span class="discipline-excluded-badge" title="Excluded from Discipline Score">○ Not Scored</span>`
             : '';
 
@@ -102,6 +121,10 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
             : '';
         const indexHtml = isRootSortable
             ? `<span class="sortable-index">${idx + 1}.</span>`
+            : '';
+
+        const ignoreBtnHtml = (showIgnoreDay && (layer === 'pack' || layer === 'template'))
+            ? `<button type="button" onclick="toggleIgnoreChecklistItem('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}')" class="btn-ignore-day" title="Ignore for ${escapeHtml(dateStr)} only (no Discipline penalty & keeps streak)">⊘</button>`
             : '';
 
         const addSubBtnHtml = showAddSub
@@ -134,8 +157,13 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
             }
         }
 
+        const adHocIsCounted = item.countInDiscipline !== false;
+        const adHocMultLabel = ev.isLeaf
+            ? formatWeightBadge(ev.weight)
+            : `${Number(ev.totalLeafWeightAll.toFixed(2))}x`;
+        const adHocHeavyClass = (ev.isLeaf && ev.weight >= 10) ? 'is-heavy' : '';
         const adHocDiscBtnHtml = (layer === 'adhoc' && showAdHocDiscToggle)
-            ? `<button type="button" onclick="toggleAdHocItemDiscipline('${refA}', '${item.id}')" class="discipline-toggle-pill ${item.countInDiscipline !== false ? '' : 'is-off'}" title="Toggle Discipline scoring">${item.countInDiscipline !== false ? '🎯' : '○'}</button>`
+            ? `<button type="button" onclick="toggleAdHocItemDiscipline('${refA}', '${item.id}')" class="discipline-toggle-pill ${adHocIsCounted ? '' : 'is-off'} ${adHocHeavyClass}" title="${adHocIsCounted ? `Counted in Discipline (${adHocMultLabel}) — tap to exclude` : `Excluded from Discipline (${adHocMultLabel}) — tap to include`}">${adHocIsCounted ? adHocMultLabel : `○ ${adHocMultLabel}`}</button>`
             : '';
 
         // --- BRANCH A: PARENT NODE (HAS ACTIVE SUB-CHECKLISTS) ---
@@ -194,6 +222,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                             </div>
                         </div>
                         <div class="btn-row" style="flex-shrink:0;">
+                            ${ignoreBtnHtml}
                             ${addSubBtnHtml}
                             ${adHocDiscBtnHtml}
                             ${editBtnHtml}
@@ -206,7 +235,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         }
 
         // --- BRANCH B: LEAF NODE (CARRIES DISCIPLINE SCORE) ---
-        const weightHtml = renderWeightPillHtml(ev.weight);
+        const weightHtml = (layer === 'adhoc' && showAdHocDiscToggle) ? '' : renderWeightPillHtml(ev.weight);
 
         if (ev.kind === 'avoid') {
             const slipNote = (layer === 'adhoc' || layer === 'action_task')
@@ -237,7 +266,9 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                             <button type="button" onclick="toggleLiveAvoidSlip('${layer}', '${refA}', '${refB}', '${item.id}', '${dateStr}')" class="avoid-toggle-btn ${ev.isSlipped ? 'is-slipped' : ''}" title="Tap to record a slip or restore Clean">
                                 ${ev.isSlipped ? '⚠️ Slipped' : '🛡️ Clean'}
                             </button>
+                            ${ignoreBtnHtml}
                             ${addSubBtnHtml}
+                            ${adHocDiscBtnHtml}
                             ${editBtnHtml}
                             ${deleteBtnHtml}
                         </div>
@@ -270,6 +301,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                         </label>
                     </div>
                     <div class="btn-row" style="flex-shrink:0;">
+                        ${ignoreBtnHtml}
                         ${addSubBtnHtml}
                         ${adHocDiscBtnHtml}
                         ${editBtnHtml}
@@ -282,6 +314,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
 }
 
 // Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
+// Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
 function renderDraftChecklistTreeHtml(items, config, depth = 0) {
     if (!Array.isArray(items) || items.length === 0) return '';
     const {
@@ -289,7 +322,8 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
         onToggleDisc,
         onEdit,
         onDelete,
-        showSchedule = false
+        showSchedule = false,
+        scopeKey = 'draft'
     } = config;
 
     return items.map((item, idx) => {
@@ -299,22 +333,28 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
         const depthTagHtml = depth >= 3 ? `<span class="tree-depth-tag">L${depth + 1}</span>` : '';
 
         let scoreBadgesHtml = '';
+        let multLabel = formatWeightBadge(getItemWeight(item));
+        let heavyClass = (!isParent && getItemWeight(item) >= 10) ? 'is-heavy' : '';
+
         if (isParent) {
             const ev = evaluateChecklistTreeNode(item, { mode: 'boolean', parentCounted: isCounted });
-            const wt = Number(ev.totalLeafWeightAll.toFixed(1));
-            scoreBadgesHtml = `<span class="tree-rollup-pill" title="Parent container — leaf sub-checklists carry the discipline score">↳ ${ev.totalLeaves} sub · ${wt}x</span>`;
+            multLabel = `${Number(ev.totalLeafWeightAll.toFixed(2))}x`;
+            scoreBadgesHtml = `<span class="tree-rollup-pill" title="Parent container — leaf sub-checklists carry the discipline score">↳ ${ev.totalLeaves} sub</span>`;
         } else {
             const kind = getItemKind(item);
-            const kindBadge = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
-            const weightHtml = renderWeightPillHtml(getItemWeight(item));
-            scoreBadgesHtml = `${kindBadge}${weightHtml}`;
+            scoreBadgesHtml = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
         }
 
         const customSchBadge = (showSchedule && item.schedule && item.schedule.type)
             ? `<span class="item-schedule-pill">📆 ${escapeHtml(formatScheduleRuleSummary(item.schedule))}</span>`
             : '';
 
-        const childrenHtml = isParent
+        const isExpanded = isParent ? isDraftTreeNodeExpanded(scopeKey, item.id) : false;
+        const chevronHtml = isParent
+            ? `<button type="button" class="tree-chevron-btn" onclick="toggleDraftTreeExpand('${scopeKey}', '${item.id}')" title="${isExpanded ? 'Collapse sub-checklists' : 'Expand sub-checklists'}">${isExpanded ? '▾' : '▸'}</button>`
+            : '';
+
+        const childrenHtml = (isParent && isExpanded)
             ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
                     ${renderDraftChecklistTreeHtml(item.subItems, config, depth + 1)}
                </div>`
@@ -325,6 +365,7 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
                 <div class="template-block-row ${isParent ? 'is-parent-node' : ''}">
                     <div style="display:flex; align-items:center; gap:0.45rem; min-width:0; flex:1;">
                         ${isRoot ? '<span class="drag-handle" title="Drag to reorder">⋮⋮</span>' : '<span style="color:var(--accent-cyan); font-size:0.78rem; font-weight:800;">↳</span>'}
+                        ${chevronHtml}
                         <div style="min-width:0;">
                             <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap; font-weight:700; color:#fff; font-size:0.82rem;">
                                 ${depthTagHtml}
@@ -337,8 +378,8 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
                     </div>
                     <div class="btn-row">
                         <button type="button" onclick="${onAddSub}('${item.id}')" class="btn-sub-add" title="Add sub-checklist inside this item">+ Sub</button>
-                        <button type="button" onclick="${onToggleDisc}('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'}" title="Toggle whether this item (and any sub-items) counts toward Discipline Score">
-                            ${isCounted ? '🎯' : '○ Off'}
+                        <button type="button" onclick="${onToggleDisc}('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'} ${heavyClass}" title="${isCounted ? `Counted in Discipline (${multLabel}) — click to exclude` : `Excluded from Discipline (${multLabel}) — click to include`}">
+                            ${isCounted ? multLabel : `○ ${multLabel}`}
                         </button>
                         <button type="button" onclick="${onEdit}('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
                         <button type="button" onclick="${onDelete}('${item.id}')" class="btn-icon-delete">✕</button>
@@ -1149,7 +1190,8 @@ function renderTaskDraftSubItems() {
         onToggleDisc: 'toggleDraftTaskSubItemDiscipline',
         onEdit: 'openTaskSubItemEntryBox',
         onDelete: 'deleteDraftTaskSubItem',
-        showSchedule: false
+        showSchedule: false,
+        scopeKey: 'draft:task'
     }, 0);
 }
 
@@ -1396,7 +1438,8 @@ function renderPackDraftItems() {
         onToggleDisc: 'toggleDraftPackItemDiscipline',
         onEdit: 'openPackItemEntryBox',
         onDelete: 'deleteDraftPackItem',
-        showSchedule: true
+        showSchedule: true,
+        scopeKey: 'draft:pack'
     }, 0);
 }
 
@@ -2103,17 +2146,20 @@ function renderDayInspectorModalContent() {
         chkSection.appendChild(grp);
     }
 
-    // 2b. Active Checklist Packs (Recursive)
+    // 2b. Active Checklist Packs (Recursive + Ignore-for-Day Strip)
     activePacks.forEach(pack => {
         const activeRoots = getActiveItemsForPackOnDate(pack, dateStr);
         if (activeRoots.length === 0) return;
-        const packEvals = activeRoots.map(it => evaluateChecklistTreeNode(it, {
-            mode: 'dated',
-            dateStr,
-            pack,
-            parentCounted: true,
-            inheritedSchedule: pack.schedule
-        }));
+        const packEvals = activeRoots
+            .map(it => evaluateChecklistTreeNode(it, {
+                mode: 'dated',
+                dateStr,
+                pack,
+                parentCounted: true,
+                inheritedSchedule: pack.schedule
+            }))
+            .filter(ev => !ev.isIgnored);
+        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, dateStr);
         const grp = document.createElement('div');
         grp.className = 'stack-sm';
         grp.innerHTML = `
@@ -2121,18 +2167,59 @@ function renderDayInspectorModalContent() {
                 <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
                 <span>📋 ${escapeHtml(pack.name)}</span>
             </div>
-            ${renderLiveChecklistTreeHtml(packEvals, {
-                layer: 'pack',
-                refA: pack.id,
-                refB: '',
+            ${packEvals.length > 0
+                ? renderLiveChecklistTreeHtml(packEvals, {
+                    layer: 'pack',
+                    refA: pack.id,
+                    refB: '',
+                    dateStr,
+                    scopeKey: `insp:pack:${pack.id}:${dateStr}`,
+                    pack,
+                    inheritedSchedule: pack.schedule,
+                    showAddSub: true,
+                    showEdit: false,
+                    showDelete: false
+                }, 0)
+                : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
+            ${renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', dateStr)}
+        `;
+        chkSection.appendChild(grp);
+    });
+
+    // 2c. Template Block Checklists (Recursive + Ignore-for-Day Strip)
+    blocks.forEach(b => {
+        if (!b.checklist || b.checklist.length === 0) return;
+        const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+        const blockEvals = b.checklist
+            .map(chk => evaluateChecklistTreeNode(chk, {
+                mode: 'dated',
                 dateStr,
-                scopeKey: `insp:pack:${pack.id}:${dateStr}`,
-                pack,
-                inheritedSchedule: pack.schedule,
-                showAddSub: true,
-                showEdit: false,
-                showDelete: false
-            }, 0)}
+                parentCounted: true
+            }))
+            .filter(ev => !ev.isIgnored);
+        const ignoredEntries = collectIgnoredItemsInTree(b.checklist, dateStr);
+        const grp = document.createElement('div');
+        grp.className = 'stack-sm';
+        grp.innerHTML = `
+            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0;">
+                <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
+                <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span>
+                <span>${escapeHtml(b.label)} (${escapeHtml(cat.name)})</span>
+            </div>
+            ${blockEvals.length > 0
+                ? renderLiveChecklistTreeHtml(blockEvals, {
+                    layer: 'template',
+                    refA: tpl.id,
+                    refB: b.id,
+                    dateStr,
+                    scopeKey: `insp:tpl:${tpl.id}:${b.id}:${dateStr}`,
+                    tplId: tpl.id,
+                    showAddSub: true,
+                    showEdit: false,
+                    showDelete: false
+                }, 0)
+                : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
+            ${renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, b.id, dateStr)}
         `;
         chkSection.appendChild(grp);
     });
@@ -2755,17 +2842,39 @@ function updateBlockSplitMath() {
 
 function renderBlockDraftChecklist() {
     const container = document.getElementById('blockDraftChecklistContainer');
+    const collapseBtn = document.getElementById('toggleBlockChecklistCollapseBtn');
+    const countBadge = document.getElementById('blockDraftChecklistCount');
     if (!container) return;
     container.innerHTML = '';
 
-    if (currentBlockDraftChecklist && currentBlockDraftChecklist.length > 0) {
+    const hasItems = Array.isArray(currentBlockDraftChecklist) && currentBlockDraftChecklist.length > 0;
+    const leafCount = hasItems ? countTreeLeaves(currentBlockDraftChecklist) : 0;
+
+    if (countBadge) {
+        countBadge.innerText = hasItems ? `(${leafCount})` : '(Optional — supports + Sub)';
+    }
+    if (collapseBtn) {
+        collapseBtn.classList.toggle('hidden', !hasItems);
+        if (hasItems) {
+            collapseBtn.innerText = isBlockDraftChecklistCollapsed
+                ? `▸ Expand (${leafCount})`
+                : '▾ Collapse';
+        }
+    }
+
+    if (hasItems) {
+        container.classList.toggle('hidden', Boolean(isBlockDraftChecklistCollapsed));
         container.innerHTML = renderDraftChecklistTreeHtml(currentBlockDraftChecklist, {
             onAddSub: 'openChecklistEntryBoxForParent',
             onToggleDisc: 'toggleDraftChecklistDiscipline',
             onEdit: 'openChecklistEntryBox',
             onDelete: 'deleteDraftChecklistItem',
-            showSchedule: false
+            showSchedule: false,
+            scopeKey: 'draft:block'
         }, 0);
+    } else {
+        isBlockDraftChecklistCollapsed = false;
+        container.classList.remove('hidden');
     }
 
     if (typeof updateChecklistClipboardUI === 'function') {
@@ -2962,13 +3071,16 @@ function renderTodayChecklists() {
         if (activeRoots.length === 0) return;
         cardsRendered++;
 
-        const rootEvals = activeRoots.map(chk => evaluateChecklistTreeNode(chk, {
-            mode: 'dated',
-            dateStr: viewDateStr,
-            pack,
-            parentCounted: true,
-            inheritedSchedule: pack.schedule
-        }));
+        const rootEvals = activeRoots
+            .map(chk => evaluateChecklistTreeNode(chk, {
+                mode: 'dated',
+                dateStr: viewDateStr,
+                pack,
+                parentCounted: true,
+                inheritedSchedule: pack.schedule
+            }))
+            .filter(ev => !ev.isIgnored);
+        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
 
         const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
         const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
@@ -2985,7 +3097,9 @@ function renderTodayChecklists() {
         box.style.backgroundColor = `${packColor}16`;
 
         let bodyHtml = '';
-        if (allCardComplete) {
+        if (rootEvals.length === 0 && ignoredEntries.length > 0) {
+            bodyHtml = `<div class="checklist-ignored-banner">⊘ All items ignored for ${escapeHtml(viewDateStr)}</div>`;
+        } else if (allCardComplete) {
             bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
         } else {
             bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
@@ -3001,6 +3115,7 @@ function renderTodayChecklists() {
                 showDelete: true
             }, 0);
         }
+        bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', viewDateStr);
 
         let footerText = `View all & reorder (${totalLeafCount})`;
         if (hiddenCount > 0 && doneFlatDoCount > 0) {
@@ -3073,11 +3188,14 @@ function renderTodayChecklists() {
                 color: '#6366f1'
             };
 
-            const rootEvals = block.checklist.map(chk => evaluateChecklistTreeNode(chk, {
-                mode: 'dated',
-                dateStr: viewDateStr,
-                parentCounted: true
-            }));
+            const rootEvals = block.checklist
+                .map(chk => evaluateChecklistTreeNode(chk, {
+                    mode: 'dated',
+                    dateStr: viewDateStr,
+                    parentCounted: true
+                }))
+                .filter(ev => !ev.isIgnored);
+            const ignoredEntries = collectIgnoredItemsInTree(block.checklist, viewDateStr);
 
             const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
             const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
@@ -3092,7 +3210,9 @@ function renderTodayChecklists() {
             }
 
             let bodyHtml = '';
-            if (allCardComplete) {
+            if (rootEvals.length === 0 && ignoredEntries.length > 0) {
+                bodyHtml = `<div class="checklist-ignored-banner">⊘ All items ignored for ${escapeHtml(viewDateStr)}</div>`;
+            } else if (allCardComplete) {
                 bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
             } else {
                 bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
@@ -3107,6 +3227,7 @@ function renderTodayChecklists() {
                     showDelete: true
                 }, 0);
             }
+            bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, block.id, viewDateStr);
 
             let footerText = `View all & reorder (${totalLeafCount})`;
             if (hiddenCount > 0 && doneFlatDoCount > 0) {
@@ -3188,13 +3309,17 @@ function renderBlockChecklistModalContent() {
         }
 
         const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
-        const rootEvals = activeRoots.map(chk => evaluateChecklistTreeNode(chk, {
-            mode: 'dated',
-            dateStr: viewDateStr,
-            pack,
-            parentCounted: true,
-            inheritedSchedule: pack.schedule
-        }));
+        const rootEvals = activeRoots
+            .map(chk => evaluateChecklistTreeNode(chk, {
+                mode: 'dated',
+                dateStr: viewDateStr,
+                pack,
+                parentCounted: true,
+                inheritedSchedule: pack.schedule
+            }))
+            .filter(ev => !ev.isIgnored);
+        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
+        const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'pack', packId, '', viewDateStr);
 
         const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
         const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
@@ -3229,12 +3354,14 @@ function renderBlockChecklistModalContent() {
 
         const listEl = document.getElementById('modalChecklistItemsList');
         if (filtered.length === 0) {
-            const emptyMsg = filter === 'pending'
-                ? '🎉 No pending or slipped items in this pack!'
-                : filter === 'done'
-                    ? 'No items completed yet.'
-                    : 'No active checklist items for this date.';
-            listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+            const emptyMsg = (rootEvals.length === 0 && ignoredEntries.length > 0)
+                ? `⊘ All items ignored for ${escapeHtml(viewDateStr)}.`
+                : filter === 'pending'
+                    ? '🎉 No pending or slipped items in this pack!'
+                    : filter === 'done'
+                        ? 'No items completed yet.'
+                        : 'No active checklist items for this date.';
+            listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>${ignoredStripHtml}`;
             return;
         }
 
@@ -3251,7 +3378,7 @@ function renderBlockChecklistModalContent() {
             showDelete: true,
             sortableRoots: true,
             modalEditMode: true
-        }, 0);
+        }, 0) + ignoredStripHtml;
         return;
     }
 
@@ -3279,11 +3406,15 @@ function renderBlockChecklistModalContent() {
     const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
     const checklist = block.checklist || [];
 
-    const rootEvals = checklist.map(chk => evaluateChecklistTreeNode(chk, {
-        mode: 'dated',
-        dateStr: viewDateStr,
-        parentCounted: true
-    }));
+    const rootEvals = checklist
+        .map(chk => evaluateChecklistTreeNode(chk, {
+            mode: 'dated',
+            dateStr: viewDateStr,
+            parentCounted: true
+        }))
+        .filter(ev => !ev.isIgnored);
+    const ignoredEntries = collectIgnoredItemsInTree(checklist, viewDateStr);
+    const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'template', tplId, blockId, viewDateStr);
 
     const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
     const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
@@ -3318,12 +3449,14 @@ function renderBlockChecklistModalContent() {
 
     const listEl = document.getElementById('modalChecklistItemsList');
     if (filtered.length === 0) {
-        const emptyMsg = filter === 'pending'
-            ? '🎉 No pending or slipped items left in this block!'
-            : filter === 'done'
-                ? 'No items checked off yet.'
-                : 'No checklist items in this block.';
-        listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+        const emptyMsg = (rootEvals.length === 0 && ignoredEntries.length > 0)
+            ? `⊘ All items ignored for ${escapeHtml(viewDateStr)}.`
+            : filter === 'pending'
+                ? '🎉 No pending or slipped items left in this block!'
+                : filter === 'done'
+                    ? 'No items checked off yet.'
+                    : 'No checklist items in this block.';
+        listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>${ignoredStripHtml}`;
         return;
     }
 
@@ -3339,7 +3472,7 @@ function renderBlockChecklistModalContent() {
         showDelete: true,
         sortableRoots: true,
         modalEditMode: true
-    }, 0);
+    }, 0) + ignoredStripHtml;
 }
 
 // ==========================================================================

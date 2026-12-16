@@ -401,6 +401,51 @@ function toggleChecklistTreeExpand(scopeKey, itemId, defaultCollapsed = false) {
     if (activeChecklistModalState) renderBlockChecklistModalContent();
 }
 
+function toggleBlockDraftChecklistSection() {
+    isBlockDraftChecklistCollapsed = !isBlockDraftChecklistCollapsed;
+    renderBlockDraftChecklist();
+}
+
+function toggleDraftTreeExpand(scopeKey, itemId) {
+    const key = `${scopeKey}::${itemId}`;
+    const currentlyExpanded = isDraftTreeNodeExpanded(scopeKey, itemId);
+    draftTreeExpandState[key] = !currentlyExpanded;
+
+    if (scopeKey === 'draft:block') renderBlockDraftChecklist();
+    else if (scopeKey === 'draft:pack') renderPackDraftItems();
+    else if (scopeKey === 'draft:task') renderTaskDraftSubItems();
+}
+
+function toggleIgnoreChecklistItem(layer, refA, refB, itemId, dateStr) {
+    ensureChecklistCollections(appData);
+    let rootList = null;
+
+    if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        if (pack && Array.isArray(pack.items)) rootList = pack.items;
+    } else if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        if (block && Array.isArray(block.checklist)) rootList = block.checklist;
+    }
+    if (!rootList) return;
+
+    const found = findItemInTree(rootList, itemId);
+    if (!found) return;
+    const item = found.item;
+
+    if (!Array.isArray(item.ignoredDates)) item.ignoredDates = [];
+    if (item.ignoredDates.includes(dateStr)) {
+        item.ignoredDates = item.ignoredDates.filter(d => d !== dateStr);
+        saveData();
+        showQuickToast(`↩ Restored "${item.title}" for ${dateStr}`);
+    } else {
+        item.ignoredDates.push(dateStr);
+        saveData();
+        showQuickToast(`⊘ Ignored "${item.title}" for ${dateStr}`);
+    }
+}
+
 function syncActionTaskCompletionRecord(task, shouldComplete, dateStr) {
     if (!task) return;
     if (shouldComplete && !task.completed) {
@@ -758,7 +803,6 @@ function handleQuickSubItemSubmit(e) {
         }
         forceExpandParentAcrossScopes(task.id);
 
-        // Adding an unchecked Do sub-item to an already-completed task reopens it cleanly
         if (kind === 'do' && task.completed) {
             syncActionTaskCompletionRecord(task, false, dateStr);
         }
@@ -796,6 +840,7 @@ function handleQuickSubItemSubmit(e) {
             createdAt: todayKey,
             completedDates: [],
             slippedDates: [],
+            ignoredDates: [],
             slipNotes: {},
             subItems: []
         });
@@ -816,6 +861,7 @@ function handleQuickSubItemSubmit(e) {
             createdAt: todayKey,
             completedDates: [],
             slippedDates: [],
+            ignoredDates: [],
             slipNotes: {},
             subItems: []
         });
@@ -1473,6 +1519,7 @@ function saveDraftPackItem() {
             createdAt: getLocalDateKey(),
             completedDates: [],
             slippedDates: [],
+            ignoredDates: [],
             slipNotes: {},
             subItems: []
         };
@@ -3187,6 +3234,7 @@ function clearBlockChecklistParentTarget() {
 }
 
 function openChecklistEntryBoxForParent(parentId) {
+isBlockDraftChecklistCollapsed = false;
     openChecklistEntryBox(null, parentId);
 }
 
@@ -3208,6 +3256,11 @@ function openChecklistEntryBox(editItemId = null, parentId = null) {
     const parentBanner = document.getElementById('chkItemParentBanner');
     const parentBannerText = document.getElementById('chkItemParentBannerText');
     if (!box) return;
+
+    if (isBlockDraftChecklistCollapsed) {
+        isBlockDraftChecklistCollapsed = false;
+        renderBlockDraftChecklist();
+    }
 
     box.classList.remove('hidden');
 
@@ -3304,6 +3357,7 @@ function saveDraftChecklistItem() {
             createdAt: getLocalDateKey(),
             completedDates: [],
             slippedDates: [],
+            ignoredDates: [],
             slipNotes: {},
             subItems: []
         };
@@ -3365,6 +3419,7 @@ function syncBlockPrimaryCategoryDropdown() {
 function cancelBlockEdit() {
     editingBlockState = null;
     currentBlockDraftChecklist = [];
+    isBlockDraftChecklistCollapsed = false;
     closeChecklistEntryBox();
     closePasteOptionsBar();
     hideBlockCopyBanner();
@@ -4123,6 +4178,7 @@ function applyPastedChecklist(mode) {
     } else {
         currentBlockDraftChecklist = [...(currentBlockDraftChecklist || []), ...freshClones];
     }
+    isBlockDraftChecklistCollapsed = false;
     closePasteOptionsBar();
     renderBlockDraftChecklist();
     showQuickToast(mode === 'replace'

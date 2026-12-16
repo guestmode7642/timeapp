@@ -340,16 +340,16 @@ html, body {
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    padding: 1.25rem;
+    padding: 0.5rem;
     box-shadow: var(--shadow-panel);
     display: flex;
     flex-direction: column;
-    gap: 1.2rem;
+    gap: 1rem;
 }
 
 @media (min-width: 640px) {
     .panel {
-        padding: 1.5rem 1.65rem;
+        padding: 0.5rem 1rem;
     }
 }
 

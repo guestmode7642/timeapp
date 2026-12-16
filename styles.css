@@ -340,7 +340,7 @@ html, body {
     background: var(--bg-panel);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-lg);
-    padding: 0.5rem;
+    padding: 1rem;
     box-shadow: var(--shadow-panel);
     display: flex;
     flex-direction: column;

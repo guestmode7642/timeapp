@@ -82,7 +82,101 @@ let activeTasksSubtab = localStorage.getItem('timeLedgerTasksSubtab') || 'action
 // Calendar Checklist Directory & Spotlight State (V12)
 let calendarSpotlight = null; // { type: 'pack' | 'adhoc', id: string }
 let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
+// ==========================================================================
+// V13: CUSTOMIZABLE PANEL LAYOUT REGISTRY (REORDER & MOVE ACROSS TABS)
+// ==========================================================================
 
+let isLayoutMode = false;
+
+const PANEL_REGISTRY = {
+    'panel-today-schedule':      { label: "📅 Today's Planned Schedule",      defaultTab: 'dashboard' },
+    'panel-today-checklists':    { label: "✅ Today's Checklists",            defaultTab: 'dashboard' },
+    'panel-log-form':            { label: '⏱️ Log Time Block',                defaultTab: 'dashboard' },
+    'panel-logged-history':      { label: '📜 Logged History',                defaultTab: 'dashboard' },
+    'panel-tenure':              { label: '⏳ Define Tenure Period',           defaultTab: 'calendar' },
+    'panel-calendar':            { label: '🗓️ Discipline Calendar & Mapper',  defaultTab: 'calendar' },
+    'panel-kpi-metrics':         { label: '🏛️ Tenure KPI Cards (4 Metrics)',  defaultTab: 'calendar' },
+    'panel-category-breakdown':  { label: '📊 Category Breakdown',            defaultTab: 'calendar' },
+    'panel-action-tasks':        { label: '📌 Action Tasks & Deadlines',      defaultTab: 'tasks' },
+    'panel-checklist-packs':     { label: '📋 Checklist Packs',               defaultTab: 'tasks' },
+    'panel-schedule-templates':  { label: '🗓️ Schedule Templates & Blocks',   defaultTab: 'templates' },
+    'panel-category-manager':    { label: '🎨 Manage Categories',             defaultTab: 'templates' },
+    'panel-configured-categories': { label: '🗂️ Configured Categories',       defaultTab: 'templates' }
+};
+
+const DEFAULT_PANEL_LAYOUT = {
+    dashboard: ['panel-today-schedule', 'panel-today-checklists', 'panel-log-form', 'panel-logged-history'],
+    calendar: ['panel-tenure', 'panel-calendar', 'panel-kpi-metrics', 'panel-category-breakdown'],
+    tasks: ['panel-action-tasks', 'panel-checklist-packs'],
+    templates: ['panel-schedule-templates', 'panel-category-manager', 'panel-configured-categories']
+};
+
+function getNormalizedPanelLayout() {
+    const validTabs = ['dashboard', 'calendar', 'tasks', 'templates'];
+    const raw = (appData && appData.panelLayout && typeof appData.panelLayout === 'object')
+        ? appData.panelLayout
+        : null;
+
+    const normalized = { dashboard: [], calendar: [], tasks: [], templates: [] };
+    const seen = new Set();
+
+    if (raw) {
+        validTabs.forEach(tabId => {
+            const list = Array.isArray(raw[tabId]) ? raw[tabId] : [];
+            list.forEach(pid => {
+                if (PANEL_REGISTRY[pid] && !seen.has(pid)) {
+                    normalized[tabId].push(pid);
+                    seen.add(pid);
+                }
+            });
+        });
+    }
+
+    // Ensure every registered panel is placed (fills in defaults for fresh installs or newly added panels)
+    validTabs.forEach(tabId => {
+        DEFAULT_PANEL_LAYOUT[tabId].forEach(pid => {
+            if (!seen.has(pid)) {
+                normalized[tabId].push(pid);
+                seen.add(pid);
+            }
+        });
+    });
+
+    return normalized;
+}
+
+function getPanelCurrentTab(panelId) {
+    const layout = getNormalizedPanelLayout();
+    for (const tabId of Object.keys(layout)) {
+        if (layout[tabId].includes(panelId)) return tabId;
+    }
+    return PANEL_REGISTRY[panelId] ? PANEL_REGISTRY[panelId].defaultTab : 'dashboard';
+}
+
+function isPanelCurrentlyVisible(panelId) {
+    const el = document.querySelector(`[data-panel-id="${panelId}"]`);
+    if (!el) return false;
+    const sec = el.closest('.tab-section');
+    return Boolean(sec && !sec.classList.contains('hidden'));
+}
+
+function setAllDescendantLeavesDiscipline(item, enabled) {
+    if (!item || !hasSubItems(item)) return;
+    item.subItems.forEach(child => {
+        if (hasSubItems(child)) {
+            setAllDescendantLeavesDiscipline(child, enabled);
+        } else {
+            child.countInDiscipline = Boolean(enabled);
+        }
+    });
+}
+
+function hasAnyScoredDescendantLeaf(item) {
+    if (!item || !hasSubItems(item)) return false;
+    return item.subItems.some(child =>
+        hasSubItems(child) ? hasAnyScoredDescendantLeaf(child) : (child.countInDiscipline !== false)
+    );
+}
 function formatShortDateChip(dateStr) {
     if (!dateStr) return '';
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -398,6 +492,7 @@ function cloneChecklistTreeFresh(items, mode = 'dated', idPrefix = 'chk') {
             kind: getItemKind(c),
             weight: getItemWeight(c),
             countInDiscipline: c.countInDiscipline !== false,
+            parentCountInDiscipline: Boolean(c.parentCountInDiscipline),
             subItems: hasSubItems(c) ? cloneChecklistTreeFresh(c.subItems, mode, idPrefix) : []
         };
         if (c.schedule && c.schedule.type) {
@@ -433,6 +528,7 @@ function cloneChecklistTreePreserveHistory(items, mode = 'dated') {
             kind: getItemKind(c),
             weight: getItemWeight(c),
             countInDiscipline: c.countInDiscipline !== false,
+            parentCountInDiscipline: Boolean(c.parentCountInDiscipline),
             subItems: hasSubItems(c) ? cloneChecklistTreePreserveHistory(c.subItems, mode) : []
         };
         if (c.schedule && c.schedule.type) {
@@ -565,19 +661,17 @@ function makeIgnoredEvalNode(item) {
     };
 }
 
-// Evaluates any tree node (leaf or arbitrary-depth parent) and rolls up completion & leaf weights
+// Evaluates any tree node (leaf or arbitrary-depth parent) and rolls up completion & scored weights
 function evaluateChecklistTreeNode(item, opts = {}) {
     const mode = opts.mode || 'dated'; // 'dated' | 'boolean'
     const dateStr = opts.dateStr || getEffectiveViewDateStr();
     const pack = opts.pack || null;
-    const parentCounted = opts.parentCounted !== false;
     const inheritedSchedule = opts.inheritedSchedule || (pack ? pack.schedule : null);
 
     if (mode === 'dated' && isItemIgnoredOnDate(item, dateStr)) {
         return makeIgnoredEvalNode(item);
     }
 
-    const selfCounted = parentCounted && (item.countInDiscipline !== false);
     const effSchedule = pack ? getEffectiveItemSchedule(item, inheritedSchedule) : null;
 
     if (hasSubItems(item)) {
@@ -591,13 +685,11 @@ function evaluateChecklistTreeNode(item, opts = {}) {
                     mode,
                     dateStr,
                     pack,
-                    parentCounted: selfCounted,
                     inheritedSchedule: effSchedule
                 })
             )
             .filter(ce => !ce.isIgnored && ce.totalLeaves > 0);
 
-        // If every child inside a parent is ignored/inactive today, treat parent as ignored (never as a leaf)
         if (childEvals.length === 0) {
             return makeIgnoredEvalNode(item);
         }
@@ -610,8 +702,6 @@ function evaluateChecklistTreeNode(item, opts = {}) {
         let avoidSlippedCount = 0;
         let doTotalWeight = 0;
         let doEarnedWeight = 0;
-        let displayWeight = 0;
-        let earnedDisplayWeight = 0;
         let totalLeafWeightAll = 0;
 
         childEvals.forEach(ce => {
@@ -623,8 +713,6 @@ function evaluateChecklistTreeNode(item, opts = {}) {
             avoidSlippedCount += ce.avoidSlippedCount;
             doTotalWeight += ce.doTotalWeight;
             doEarnedWeight += ce.doEarnedWeight;
-            displayWeight += ce.displayWeight;
-            earnedDisplayWeight += ce.earnedDisplayWeight;
             totalLeafWeightAll += ce.totalLeafWeightAll;
         });
 
@@ -635,13 +723,27 @@ function evaluateChecklistTreeNode(item, opts = {}) {
         const someDoDone = doDoneCount > 0 && doDoneCount < doLeavesCount;
         const isPartial = !isDone && (doneLeaves > 0 || someDoDone);
 
+        // Optional parent self-score (OFF by default unless parentCountInDiscipline === true)
+        const parentSelfCounted = item.parentCountInDiscipline === true;
+        const parentSelfWeight = getItemWeight(item);
+        if (parentSelfCounted) {
+            doTotalWeight += parentSelfWeight;
+            if (isDone && !isSlipped) {
+                doEarnedWeight += parentSelfWeight;
+            }
+        }
+
+        const anyScoredInSubtree = parentSelfCounted || doTotalWeight > 0 || childEvals.some(ce => ce.counted);
+
         return {
             item,
             isLeaf: false,
             isIgnored: false,
             kind: 'parent',
-            weight: totalLeafWeightAll,
-            counted: selfCounted,
+            weight: parentSelfWeight,
+            parentSelfCounted,
+            parentSelfWeight,
+            counted: anyScoredInSubtree,
             isDone,
             isSlipped,
             isPartial,
@@ -656,14 +758,15 @@ function evaluateChecklistTreeNode(item, opts = {}) {
             avoidSlippedCount,
             doTotalWeight,
             doEarnedWeight,
-            displayWeight,
-            earnedDisplayWeight,
-            totalLeafWeightAll,
+            displayWeight: doTotalWeight,
+            earnedDisplayWeight: doEarnedWeight,
+            totalLeafWeightAll: totalLeafWeightAll + (parentSelfCounted ? parentSelfWeight : 0),
             children: childEvals
         };
     }
 
     // Leaf node (no sub-checklists)
+    const selfCounted = item.countInDiscipline !== false;
     const kind = getItemKind(item);
     const weight = getItemWeight(item);
     const isSlipped = kind === 'avoid' && (
@@ -683,6 +786,8 @@ function evaluateChecklistTreeNode(item, opts = {}) {
         isIgnored: false,
         kind,
         weight,
+        parentSelfCounted: false,
+        parentSelfWeight: weight,
         counted: selfCounted,
         isDone,
         isSlipped,
@@ -698,14 +803,14 @@ function evaluateChecklistTreeNode(item, opts = {}) {
         avoidSlippedCount: isSlipped ? 1 : 0,
         doTotalWeight: (selfCounted && kind === 'do') ? weight : 0,
         doEarnedWeight: (selfCounted && kind === 'do' && isDone) ? weight : 0,
-        displayWeight: kind === 'do' ? weight : 0,
-        earnedDisplayWeight: (kind === 'do' && isDone) ? weight : 0,
-        totalLeafWeightAll: weight,
+        displayWeight: (selfCounted && kind === 'do') ? weight : 0,
+        earnedDisplayWeight: (selfCounted && kind === 'do' && isDone) ? weight : 0,
+        totalLeafWeightAll: selfCounted ? weight : 0,
         children: []
     };
 }
 
-// Flattens ONLY active, non-ignored leaf nodes for Discipline scoring & summary totals
+// Collects active non-ignored leaves + any parent nodes opted-in via parentCountInDiscipline === true
 function collectActiveLeavesFromTree(items, opts, buildEntry) {
     const out = [];
     if (!Array.isArray(items)) return out;
@@ -713,7 +818,6 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
     const mode = opts.mode || 'dated';
     const dateStr = opts.dateStr || getEffectiveViewDateStr();
     const pack = opts.pack || null;
-    const parentCounted = opts.parentCounted !== false;
     const inheritedSchedule = opts.inheritedSchedule || (pack ? pack.schedule : null);
 
     const activeItems = pack
@@ -723,7 +827,6 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
     activeItems.forEach(item => {
         if (mode === 'dated' && isItemIgnoredOnDate(item, dateStr)) return;
 
-        const selfCounted = parentCounted && (item.countInDiscipline !== false);
         const effSchedule = pack ? getEffectiveItemSchedule(item, inheritedSchedule) : null;
 
         if (hasSubItems(item)) {
@@ -732,21 +835,42 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
                 : item.subItems;
 
             if (activeChildren.length > 0) {
-                collectActiveLeavesFromTree(
+                const nested = collectActiveLeavesFromTree(
                     activeChildren,
                     {
                         mode,
                         dateStr,
                         pack,
-                        parentCounted: selfCounted,
                         inheritedSchedule: effSchedule
                     },
                     buildEntry
-                ).forEach(e => out.push(e));
+                );
+                nested.forEach(e => out.push(e));
+
+                // If parent itself is opted-in to Discipline Score, emit its completion bonus entry
+                if (item.parentCountInDiscipline === true && nested.length > 0) {
+                    const ev = evaluateChecklistTreeNode(item, {
+                        mode,
+                        dateStr,
+                        pack,
+                        inheritedSchedule
+                    });
+                    if (!ev.isIgnored && ev.totalLeaves > 0) {
+                        out.push(buildEntry(item, {
+                            kind: 'do',
+                            weight: getItemWeight(item),
+                            countInDiscipline: true,
+                            isDone: ev.isDone && !ev.isSlipped,
+                            isSlipped: false,
+                            isParentScore: true
+                        }));
+                    }
+                }
             }
             return;
         }
 
+        const selfCounted = item.countInDiscipline !== false;
         const kind = getItemKind(item);
         const isSlipped = kind === 'avoid' && (
             mode === 'dated'
@@ -764,13 +888,13 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
             weight: getItemWeight(item),
             countInDiscipline: selfCounted,
             isDone,
-            isSlipped
+            isSlipped,
+            isParentScore: false
         }));
     });
 
     return out;
 }
-
 // Recursively checks/unchecks all active, non-ignored 'do' leaves under a node (Avoid guardrails stay protected)
 function toggleTreeNodeDoState(item, targetChecked, opts = {}) {
     if (!item) return;
@@ -1260,14 +1384,14 @@ function getAllChecklistsForDate(dateStr) {
     const all = [];
     const surfacedTaskIds = new Set();
 
-    // Layer 0: Auto-surfaced Due / Overdue Action Tasks (if task has subItems, only leaves enter Discipline!)
+    // Layer 0: Auto-surfaced Due / Overdue Action Tasks
     getActionTasksForChecklistDate(dateStr).forEach(entry => {
         const t = entry.task;
         surfacedTaskIds.add(t.id);
         if (hasSubItems(t)) {
             const leaves = collectActiveLeavesFromTree(
                 t.subItems,
-                { mode: 'boolean', dateStr, parentCounted: t.countInDiscipline !== false },
+                { mode: 'boolean', dateStr },
                 (leaf, info) => ({
                     source: 'action_task',
                     taskId: t.id,
@@ -1279,12 +1403,33 @@ function getAllChecklistsForDate(dateStr) {
                     countInDiscipline: info.countInDiscipline,
                     isDone: info.isDone,
                     isSlipped: info.isSlipped,
+                    isParentScore: Boolean(info.isParentScore),
                     isOverdue: entry.isOverdue,
                     isDueToday: entry.isDueToday,
                     item: leaf
                 })
             );
             leaves.forEach(l => all.push(l));
+
+            if (t.parentCountInDiscipline === true) {
+                const ev = entry.evalNode || evaluateChecklistTreeNode(t, { mode: 'boolean', dateStr });
+                all.push({
+                    source: 'action_task',
+                    taskId: t.id,
+                    id: t.id,
+                    title: t.title || t.text || 'Task',
+                    description: t.description || '',
+                    kind: 'do',
+                    weight: getItemWeight(t),
+                    countInDiscipline: true,
+                    isDone: ev.isDone && !ev.isSlipped,
+                    isSlipped: false,
+                    isParentScore: true,
+                    isOverdue: entry.isOverdue,
+                    isDueToday: entry.isDueToday,
+                    item: t
+                });
+            }
         } else {
             all.push({
                 source: 'action_task',
@@ -1297,6 +1442,7 @@ function getAllChecklistsForDate(dateStr) {
                 countInDiscipline: t.countInDiscipline !== false,
                 isDone: entry.isDone,
                 isSlipped: false,
+                isParentScore: false,
                 isOverdue: entry.isOverdue,
                 isDueToday: entry.isDueToday,
                 item: t
@@ -1304,13 +1450,13 @@ function getAllChecklistsForDate(dateStr) {
         }
     });
 
-    // Layer 1: On-the-go Individual Quick Checks pinned to dateStr (leaf-only)
+    // Layer 1: On-the-go Individual Quick Checks pinned to dateStr
     const adHocRoots = getAdHocChecklistsForDate(dateStr).filter(
         it => !(it.sourceTaskId && surfacedTaskIds.has(it.sourceTaskId))
     );
-    const adHocLeaves = collectActiveLeavesFromTree(
+    const adHocEntries = collectActiveLeavesFromTree(
         adHocRoots,
-        { mode: 'boolean', dateStr, parentCounted: true },
+        { mode: 'boolean', dateStr },
         (leaf, info) => ({
             source: 'adhoc',
             id: leaf.id,
@@ -1321,16 +1467,17 @@ function getAllChecklistsForDate(dateStr) {
             countInDiscipline: info.countInDiscipline,
             isDone: info.isDone,
             isSlipped: info.isSlipped,
+            isParentScore: Boolean(info.isParentScore),
             item: leaf
         })
     );
-    adHocLeaves.forEach(l => all.push(l));
+    adHocEntries.forEach(l => all.push(l));
 
-    // Layer 2: Template-Independent Checklist Packs (recursive per-item schedules, leaf-only)
+    // Layer 2: Template-Independent Checklist Packs
     getActivePacksForDate(dateStr).forEach(pack => {
-        const packLeaves = collectActiveLeavesFromTree(
+        const packEntries = collectActiveLeavesFromTree(
             pack.items || [],
-            { mode: 'dated', dateStr, pack, parentCounted: true, inheritedSchedule: pack.schedule },
+            { mode: 'dated', dateStr, pack, inheritedSchedule: pack.schedule },
             (leaf, info) => ({
                 source: 'pack',
                 packId: pack.id,
@@ -1343,20 +1490,21 @@ function getAllChecklistsForDate(dateStr) {
                 countInDiscipline: info.countInDiscipline,
                 isDone: info.isDone,
                 isSlipped: info.isSlipped,
+                isParentScore: Boolean(info.isParentScore),
                 item: leaf
             })
         );
-        packLeaves.forEach(l => all.push(l));
+        packEntries.forEach(l => all.push(l));
     });
 
-    // Layer 3: Mapped Template Block Checklists (leaf-only)
+    // Layer 3: Mapped Template Block Checklists
     const tplId = appData.dayMappings ? appData.dayMappings[dateStr] : null;
     const tpl = tplId ? (appData.templates || []).find(t => t.id === tplId) : null;
     if (tpl && Array.isArray(tpl.blocks)) {
         tpl.blocks.forEach(block => {
-            const blockLeaves = collectActiveLeavesFromTree(
+            const blockEntries = collectActiveLeavesFromTree(
                 block.checklist || [],
-                { mode: 'dated', dateStr, parentCounted: true },
+                { mode: 'dated', dateStr },
                 (leaf, info) => ({
                     source: 'template',
                     tplId: tpl.id,
@@ -1370,10 +1518,11 @@ function getAllChecklistsForDate(dateStr) {
                     countInDiscipline: info.countInDiscipline,
                     isDone: info.isDone,
                     isSlipped: info.isSlipped,
+                    isParentScore: Boolean(info.isParentScore),
                     item: leaf
                 })
             );
-            blockLeaves.forEach(l => all.push(l));
+            blockEntries.forEach(l => all.push(l));
         });
     }
 

@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=11">
+    <link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body>
 
@@ -29,6 +29,9 @@
                 </div>
 
                 <div class="header-actions">
+                    <button type="button" id="layoutModeToggleBtn" onclick="toggleLayoutMode()" class="header-pill-btn" title="Rearrange panels or move them across tabs">
+                        🧩 Layout
+                    </button>
                     <button type="button" id="cloudSyncBadge" onclick="pullFromCloud(true)" class="header-pill-btn">
                         ☁️ Local
                     </button>
@@ -39,21 +42,32 @@
             </div>
 
             <nav class="nav-bar" aria-label="Main Navigation">
-                <button onclick="switchTab('dashboard')" id="btn-dashboard" class="nav-btn active">Today</button>
-                <button onclick="switchTab('calendar')" id="btn-calendar" class="nav-btn">Calendar</button>
-                <button onclick="switchTab('tasks')" id="btn-tasks" class="nav-btn">Tasks</button>
-                <button onclick="switchTab('templates')" id="btn-templates" class="nav-btn">Setup</button>
+                <button onclick="switchTab('dashboard')" id="btn-dashboard" data-tab-target="dashboard" class="nav-btn active">Today</button>
+                <button onclick="switchTab('calendar')" id="btn-calendar" data-tab-target="calendar" class="nav-btn">Calendar</button>
+                <button onclick="switchTab('tasks')" id="btn-tasks" data-tab-target="tasks" class="nav-btn">Tasks</button>
+                <button onclick="switchTab('templates')" id="btn-templates" data-tab-target="templates" class="nav-btn">Setup</button>
             </nav>
         </div>
     </header>
 
     <main class="app-main" id="appMainBody">
 
+        <!-- Sticky Layout Arrange Mode Banner -->
+        <div id="layoutModeBanner" class="layout-mode-banner hidden">
+            <div style="min-width:0;">
+                <strong>🧩 Layout Mode Active</strong> — Drag <code>⋮⋮</code> up/down to reorder, or drag any panel onto a <strong>Navbar tab</strong> above to move it there.
+            </div>
+            <div class="btn-row" style="flex-shrink:0;">
+                <button type="button" onclick="resetPanelLayout()" class="btn btn-secondary btn-sm">↺ Reset Default</button>
+                <button type="button" onclick="toggleLayoutMode(false)" class="btn btn-success btn-sm">Done ✓</button>
+            </div>
+        </div>
+
         <!-- ================= TAB 1: TODAY ================= -->
         <section id="tab-dashboard" class="tab-section">
 
             <!-- 1. Today's Mapped Schedule Timetable Banner + Hybrid Date Switcher -->
-            <div id="todayBanner" class="panel banner-panel">
+            <div id="todayBanner" data-panel-id="panel-today-schedule" class="panel banner-panel layout-panel">
                 <div class="banner-header">
                     <div>
                         <span class="eyebrow-pill" id="todayBannerEyebrow">📅 Today's Planned Schedule</span>
@@ -85,7 +99,7 @@
             </div>
 
             <!-- 2. Today's Unified Checklists Panel (Due Tasks + Quick Checks + Packs + Template Blocks) -->
-            <div class="panel" id="todayChecklistPanel">
+            <div class="panel layout-panel" id="todayChecklistPanel" data-panel-id="panel-today-checklists">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title" id="todayChecklistTitle">✅ Today's Checklists</h3>
@@ -114,10 +128,10 @@
                         </div>
                     </div>
                     <div id="quickCheckParentScoreHint" class="parent-score-hint hidden">
-                        ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
+                        ℹ️ This item contains sub-checklists — by default only sub-items score. Toggle <strong>Count in Discipline Score</strong> below to also score this parent itself using its weight.
                     </div>
                     <div id="quickCheckLeafScoreRow" class="weight-polarity-row">
-                        <div>
+                        <div id="quickCheckKindWrap">
                             <label class="form-label" for="quickCheckKind">Rule Type</label>
                             <select id="quickCheckKind" class="form-select">
                                 <option value="do">✅ Do (Earn by completing)</option>
@@ -135,7 +149,7 @@
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; flex-wrap:wrap;">
                         <label class="checkbox-label" for="quickCheckDisciplineToggle" style="font-size:0.84rem;">
                             <input type="checkbox" id="quickCheckDisciplineToggle" checked class="form-checkbox">
-                            <span>🎯 Count in Discipline Score</span>
+                            <span id="quickCheckDisciplineLabel">🎯 Count in Discipline Score</span>
                         </label>
                         <div class="btn-row">
                             <button type="button" onclick="closeQuickCheckForm()" class="btn btn-secondary btn-sm">Cancel</button>
@@ -150,7 +164,7 @@
             </div>
 
             <!-- 3. Task Logging Form -->
-            <div class="panel spotlight-panel" id="logSection">
+            <div class="panel spotlight-panel layout-panel" id="logSection" data-panel-id="panel-log-form">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">⏱️ Log Time Block</h3>
@@ -239,13 +253,46 @@
                 </form>
             </div>
 
+            <!-- 4. Logged History (Right below Log Time Block by default; movable via Layout Mode) -->
+            <div class="panel layout-panel" id="panel-logged-history" data-panel-id="panel-logged-history">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">📜 Logged History</h3>
+                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
+                    </div>
+                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
+                </div>
+
+                <div class="history-scroll-box">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Duration</th>
+                                <th>From ➔ To</th>
+                                <th>Task Title &amp; Description</th>
+                                <th class="text-right">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logsTableBody">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                    </table>
+
+                    <!-- Mobile Card View -->
+                    <div id="logsMobileListBody" class="mobile-history-list">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+            </div>
+
         </section>
 
-        <!-- ================= TAB 2: CALENDAR, TENURE, STATS & HISTORY ================= -->
+        <!-- ================= TAB 2: CALENDAR, TENURE & STATS ================= -->
         <section id="tab-calendar" class="tab-section hidden">
 
             <!-- 1. Define Tenure Period (Above Calendar) -->
-            <div class="panel">
+            <div class="panel layout-panel" id="panel-tenure" data-panel-id="panel-tenure">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">⏳ Define Tenure Period</h3>
@@ -270,7 +317,7 @@
             </div>
 
             <!-- 2. Discipline Calendar & Day Mapper -->
-            <div class="panel">
+            <div class="panel layout-panel" id="panel-calendar" data-panel-id="panel-calendar">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title" id="calendarPanelTitle">🗓️ Discipline Calendar &amp; Day Mapper</h3>
@@ -368,7 +415,7 @@
             </div>
 
             <!-- 3. Top 4 KPI Metric Blocks -->
-            <div class="metric-grid">
+            <div class="metric-grid layout-panel" id="panel-kpi-metrics" data-panel-id="panel-kpi-metrics">
                 <div class="metric-card metric-sky">
                     <div class="metric-top">
                         <span class="metric-label">Total Tenure</span>
@@ -407,7 +454,7 @@
             </div>
 
             <!-- 4. Category Breakdown -->
-            <div class="panel">
+            <div class="panel layout-panel" id="panel-category-breakdown" data-panel-id="panel-category-breakdown">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">📊 Category Breakdown</h3>
@@ -419,52 +466,19 @@
                 </div>
             </div>
 
-            <!-- 5. Logged History -->
-            <div class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h3 class="panel-title">📜 Logged History</h3>
-                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
-                    </div>
-                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
-                </div>
-
-                <div class="history-scroll-box">
-                    <table class="history-table">
-                        <thead>
-                            <tr>
-                                <th>Category</th>
-                                <th>Duration</th>
-                                <th>From ➔ To</th>
-                                <th>Task Title &amp; Description</th>
-                                <th class="text-right">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody id="logsTableBody">
-                            <!-- Populated dynamically -->
-                        </tbody>
-                    </table>
-
-                    <!-- Mobile Card View -->
-                    <div id="logsMobileListBody" class="mobile-history-list">
-                        <!-- Populated dynamically -->
-                    </div>
-                </div>
-            </div>
-
         </section>
 
         <!-- ================= TAB 3: TASKS & CHECKLIST PACKS ================= -->
         <section id="tab-tasks" class="tab-section hidden">
 
-            <!-- Clean 2-Pill Sub-Switch -->
-            <div class="subtab-bar" role="tablist" aria-label="Tasks Sections">
+            <!-- Clean 2-Pill Sub-Switch (shown automatically when both Action Tasks & Packs live in Tasks tab) -->
+            <div id="tasksSubtabBar" class="subtab-bar" role="tablist" aria-label="Tasks Sections">
                 <button type="button" id="subbtn-action-tasks" onclick="switchTasksSubtab('action')" class="subtab-btn active">📌 Action Tasks</button>
                 <button type="button" id="subbtn-checklist-packs" onclick="switchTasksSubtab('packs')" class="subtab-btn">📋 Checklist Packs</button>
             </div>
 
             <!-- SUBTAB A: ACTION TASKS & DEADLINES -->
-            <div id="tasksSubtab-action" class="stack-lg">
+            <div id="tasksSubtab-action" data-panel-id="panel-action-tasks" class="stack-lg layout-panel">
                 <div class="panel">
                     <div class="panel-header">
                         <div>
@@ -510,15 +524,19 @@
                             </div>
                             <div id="queueTaskWeightWrap">
                                 <label class="form-label" for="queueTaskWeight">Discipline Weight</label>
-                                <div class="weight-input-wrap" title="Custom discipline weight when due (default 1x — ignored when sub-checklists are added)">
+                                <div class="weight-input-wrap" title="Custom discipline weight when due (default 1x)">
                                     <input type="number" id="queueTaskWeight" step="any" min="0.1" value="1">
                                     <span>x</span>
                                 </div>
                             </div>
                         </div>
 
-                        <div id="queueTaskSubScoreHint" class="parent-score-hint hidden">
-                            ℹ️ Sub-checklists added — each leaf sub-checklist carries its own discipline weight (zero double-counting).
+                        <div id="queueTaskSubScoreHint" class="parent-score-hint hidden" style="display:flex; flex-direction:column; gap:0.45rem;">
+                            <div>ℹ️ Sub-checklists added — by default only sub-items score. Enable below if you also want this parent task itself scored when all sub-items finish.</div>
+                            <label class="checkbox-label" for="queueTaskParentScoreToggle" style="font-size:0.82rem;">
+                                <input type="checkbox" id="queueTaskParentScoreToggle" class="form-checkbox">
+                                <span>🎯 Count this parent task itself in Discipline Score (uses weight above)</span>
+                            </label>
                         </div>
 
                         <div>
@@ -529,7 +547,7 @@
                         <!-- Recursive Sub-Checklists Builder for Action Tasks -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">📋 Sub-Checklists (Optional — arbitrary depth)</span>
+                                <span class="form-label" style="margin-bottom:0;">📋 Sub-Checklists (Optional — arbitrary depth &amp; draggable)</span>
                                 <button type="button" onclick="openTaskSubItemEntryBox()" class="btn btn-secondary btn-sm">+ Add Sub-Item</button>
                             </div>
 
@@ -547,10 +565,10 @@
                                     <textarea id="taskSubItemDesc" rows="2" placeholder="Optional details..." class="form-input"></textarea>
                                 </div>
                                 <div id="taskSubParentScoreHint" class="parent-score-hint hidden">
-                                    ℹ️ This item contains sub-checklists — its children carry the discipline weight automatically.
+                                    ℹ️ This item contains sub-checklists — by default only its children score. Check <strong>Count in Discipline Score</strong> below to also score this parent itself using its weight.
                                 </div>
                                 <div id="taskSubLeafScoreRow" class="weight-polarity-row">
-                                    <div>
+                                    <div id="taskSubKindWrap">
                                         <label class="form-label" for="taskSubItemKind">Rule Type</label>
                                         <select id="taskSubItemKind" class="form-select">
                                             <option value="do">✅ Do (Check off to earn)</option>
@@ -567,7 +585,7 @@
                                 </div>
                                 <label class="checkbox-label" for="taskSubItemDisciplineToggle" style="font-size:0.82rem;">
                                     <input type="checkbox" id="taskSubItemDisciplineToggle" checked class="form-checkbox">
-                                    <span>🎯 Count in Discipline Score</span>
+                                    <span id="taskSubDisciplineLabel">🎯 Count in Discipline Score</span>
                                 </label>
                                 <div class="btn-row" style="justify-content:flex-end;">
                                     <button type="button" onclick="closeTaskSubItemEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
@@ -619,7 +637,7 @@
             </div>
 
             <!-- SUBTAB B: INDEPENDENT CHECKLIST PACKS (WITH MIXED INTERVALS, WEIGHTED DO/AVOID & SUB-CHECKLISTS) -->
-            <div id="tasksSubtab-packs" class="stack-lg hidden">
+            <div id="tasksSubtab-packs" data-panel-id="panel-checklist-packs" class="stack-lg layout-panel hidden">
 
                 <!-- 1. Create / Edit Checklist Pack -->
                 <div class="panel" id="checklistPackFormPanel">
@@ -710,7 +728,7 @@
                             <input type="text" id="packMonthDays" placeholder="e.g. 1, 15, 28" class="form-input">
                         </div>
 
-                        <!-- Repeatable Checklist Items inside Pack (supports recursive + Sub nesting) -->
+                        <!-- Repeatable Checklist Items inside Pack (supports recursive + Sub nesting & drag) -->
                         <div class="sub-panel stack-sm">
                             <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
                                 <span class="form-label" style="margin-bottom:0;">✅ Checklist Items in This Pack</span>
@@ -732,11 +750,11 @@
                                 </div>
 
                                 <div id="packItemParentScoreHint" class="parent-score-hint hidden">
-                                    ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
+                                    ℹ️ This item contains sub-checklists — by default only sub-items score. Toggle <strong>Count in Discipline Score</strong> below to also score this parent itself using its weight.
                                 </div>
 
                                 <div id="packItemLeafScoreRow" class="weight-polarity-row">
-                                    <div>
+                                    <div id="packItemKindWrap">
                                         <label class="form-label" for="packItemKind">Rule Type</label>
                                         <select id="packItemKind" class="form-select">
                                             <option value="do">✅ Do (Check off to earn)</option>
@@ -754,7 +772,7 @@
 
                                 <label class="checkbox-label" for="packItemDisciplineToggle" style="font-size:0.82rem;">
                                     <input type="checkbox" id="packItemDisciplineToggle" checked class="form-checkbox">
-                                    <span>🎯 Count in Discipline Score</span>
+                                    <span id="packItemDisciplineLabel">🎯 Count in Discipline Score</span>
                                 </label>
 
                                 <!-- Optional Per-Item Schedule Override -->
@@ -860,210 +878,212 @@
         <section id="tab-templates" class="tab-section hidden">
 
             <!-- Top Row: Balanced 2-Column Schedule Builders -->
-            <div class="schedules-builder-grid">
+            <div id="panel-schedule-templates" data-panel-id="panel-schedule-templates" class="layout-panel">
+                <div class="schedules-builder-grid">
 
-                <!-- Left Column: Create Template + Saved Templates List -->
-                <div class="stack-lg">
+                    <!-- Left Column: Create Template + Saved Templates List -->
+                    <div class="stack-lg">
+                        <div class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h3 class="panel-title">1. Create Schedule Template</h3>
+                                    <p class="panel-sub">Define reusable day profiles like Workday or Weekend.</p>
+                                </div>
+                            </div>
+                            <form id="templateForm" onsubmit="handleTemplateSubmit(event)" class="stack-md">
+                                <div>
+                                    <label class="form-label" for="tplName">Template Name</label>
+                                    <input type="text" id="tplName" placeholder="e.g. Workday PG, Holiday Home" required class="form-input">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="tplColorHex">Template Accent Color</label>
+                                    <div class="color-picker-row">
+                                        <input type="color" id="tplColor" value="#3b82f6" onchange="syncTplColorText(this.value)" class="color-swatch-input">
+                                        <input type="text" id="tplColorHex" value="#3b82f6" placeholder="#3b82f6" oninput="syncTplColorPicker(this.value)" class="form-input font-mono">
+                                    </div>
+                                </div>
+                                <div class="form-actions">
+                                    <button type="submit" class="btn btn-primary">Save Template</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
+                                    <p class="panel-sub">Click <strong>View</strong> to inspect full timeline, splits &amp; checklists. Drag ⋮⋮ to reorder.</p>
+                                </div>
+                            </div>
+                            <div class="search-input-wrap">
+                                <input type="text" id="templateSearchInput" oninput="renderTemplatesList(); toggleSearchClearBtn(this)" placeholder="🔍 Search templates by name or activity..." class="form-input">
+                                <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('templateSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
+                            </div>
+                            <div id="templateListContainer" class="template-scroll-box stack-md">
+                                <!-- Populated dynamically -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Roomy Hourly Block Builder -->
                     <div class="panel">
                         <div class="panel-header">
                             <div>
-                                <h3 class="panel-title">1. Create Schedule Template</h3>
-                                <p class="panel-sub">Define reusable day profiles like Workday or Weekend.</p>
+                                <h3 class="panel-title">2. Add Hourly Block To Template</h3>
+                                <p class="panel-sub">Assign time windows, unlimited category splits, and nested routine checklists.</p>
                             </div>
                         </div>
-                        <form id="templateForm" onsubmit="handleTemplateSubmit(event)" class="stack-md">
-                            <div>
-                                <label class="form-label" for="tplName">Template Name</label>
-                                <input type="text" id="tplName" placeholder="e.g. Workday PG, Holiday Home" required class="form-input">
+                        <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
+                            <div id="blockCopyBanner" class="copy-clone-banner hidden">
+                                <span id="blockCopyBannerText">Cloned block ready — pick a Target Template below.</span>
+                                <button type="button" onclick="cancelBlockEdit()" class="btn btn-secondary btn-sm">Clear</button>
                             </div>
                             <div>
-                                <label class="form-label" for="tplColorHex">Template Accent Color</label>
-                                <div class="color-picker-row">
-                                    <input type="color" id="tplColor" value="#3b82f6" onchange="syncTplColorText(this.value)" class="color-swatch-input">
-                                    <input type="text" id="tplColorHex" value="#3b82f6" placeholder="#3b82f6" oninput="syncTplColorPicker(this.value)" class="form-input font-mono">
+                                <label class="form-label" for="blockTemplateSelect">Select Target Template</label>
+                                <select id="blockTemplateSelect" required class="form-select">
+                                    <!-- Populated dynamically -->
+                                </select>
+                            </div>
+
+                            <div class="form-grid-2">
+                                <div>
+                                    <label class="form-label" for="blockStartTime">Start Time</label>
+                                    <input type="time" id="blockStartTime" required class="form-input">
+                                </div>
+                                <div>
+                                    <label class="form-label" for="blockEndTime">End Time</label>
+                                    <input type="time" id="blockEndTime" required class="form-input">
                                 </div>
                             </div>
+
+                            <div class="form-grid-2">
+                                <div>
+                                    <label class="form-label" for="blockCategorySelect">Primary Category</label>
+                                    <select id="blockCategorySelect" required class="form-select">
+                                        <!-- Populated dynamically -->
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="form-label" for="blockSubcategorySelect">Primary Subcategory</label>
+                                    <select id="blockSubcategorySelect" class="form-select">
+                                        <!-- Populated dynamically -->
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="form-label" for="blockLabel">Activity Label / Description</label>
+                                <input type="text" id="blockLabel" placeholder="e.g. Office Hours / Morning Routine" required class="form-input">
+                            </div>
+
+                            <!-- Optional Unlimited Template Block Split -->
+                            <div class="split-container">
+                                <div class="split-header">
+                                    <label class="checkbox-label" for="enableBlockSplitToggle">
+                                        <input type="checkbox" id="enableBlockSplitToggle" onchange="toggleBlockSplitSection(this)" class="form-checkbox">
+                                        <span>Split block across categories / subcategories?</span>
+                                    </label>
+                                    <span class="split-hint">Unlimited splits • Exact hrs/mins or %</span>
+                                </div>
+
+                                <div id="blockSplitSection" class="split-body hidden">
+                                    <div class="split-count-bar">
+                                        <span class="form-label-inline">Category Splits (<span id="blockSplitCountBadge">2</span>)</span>
+                                        <button type="button" onclick="addBlockSplitRow()" class="btn btn-secondary btn-sm">+ Add Split</button>
+                                    </div>
+
+                                    <div id="dynamicBlockSplitRows" class="stack-sm">
+                                        <!-- Populated dynamically -->
+                                    </div>
+
+                                    <div class="split-footer">
+                                        <span>Unallocated Block Time (Kept Free):</span>
+                                        <span id="blockBufferRemainderLabel" class="remainder-val warning">0 hrs (0%)</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Repeatable Recursive Checklist Builder -->
+                            <div class="sub-panel stack-sm">
+                                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                                    <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items <span id="blockDraftChecklistCount" class="font-mono" style="color:var(--accent-cyan);"></span></span>
+                                    <div class="btn-row">
+                                        <button type="button" id="toggleBlockChecklistCollapseBtn" onclick="toggleBlockDraftChecklistSection()" class="btn btn-secondary btn-sm hidden" title="Collapse or expand checklist items">▾ Collapse</button>
+                                        <button type="button" id="copyDraftChecklistBtn" onclick="copyDraftChecklist()" class="btn btn-secondary btn-sm hidden" title="Copy these checklist items">📋 Copy</button>
+                                        <button type="button" id="pasteDraftChecklistBtn" onclick="handlePasteDraftChecklistClick()" class="btn btn-secondary btn-sm hidden" title="Paste copied checklist items">📥 Paste</button>
+                                        <button type="button" id="pushDraftChecklistBtn" onclick="openPushChecklistModal()" class="btn btn-copy btn-sm hidden" title="Push this checklist to matching blocks in other templates">📤 Push</button>
+                                        <button type="button" id="toggleChecklistInputBtn" onclick="openChecklistEntryBox()" class="btn btn-secondary btn-sm">+ Add Checklist</button>
+                                    </div>
+                                </div>
+
+                                <!-- Inline Append / Replace Choice when Pasting into Non-Empty Checklist -->
+                                <div id="checklistPasteOptionsBar" class="paste-options-bar hidden">
+                                    <span id="pasteOptionsSummary" style="font-size:0.76rem; color:var(--text-primary); font-weight:600;">Paste items:</span>
+                                    <div class="btn-row">
+                                        <button type="button" onclick="applyPastedChecklist('append')" class="btn btn-success btn-sm">+ Append</button>
+                                        <button type="button" onclick="applyPastedChecklist('replace')" class="btn btn-primary btn-sm">↻ Replace</button>
+                                        <button type="button" onclick="closePasteOptionsBar()" class="btn btn-secondary btn-sm">Cancel</button>
+                                    </div>
+                                </div>
+
+                                <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
+                                    <div id="chkItemParentBanner" class="sub-parent-target-banner hidden">
+                                        <span id="chkItemParentBannerText"></span>
+                                        <button type="button" onclick="clearBlockChecklistParentTarget()" class="btn btn-secondary btn-sm">Top-Level</button>
+                                    </div>
+                                    <div>
+                                        <label class="form-label" for="chkItemTitle">Checklist Title</label>
+                                        <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Avoid phone in bed" class="form-input">
+                                    </div>
+                                    <div>
+                                        <label class="form-label" for="chkItemDesc">Description (Optional)</label>
+                                        <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
+                                    </div>
+                                    <div id="chkItemParentScoreHint" class="parent-score-hint hidden">
+                                        ℹ️ This item contains sub-checklists — by default only sub-items score. Toggle <strong>Count in Discipline Score</strong> below to also score this parent itself using its weight.
+                                    </div>
+                                    <div id="chkItemLeafScoreRow" class="weight-polarity-row">
+                                        <div id="chkItemKindWrap">
+                                            <label class="form-label" for="chkItemKind">Rule Type</label>
+                                            <select id="chkItemKind" class="form-select">
+                                                <option value="do">✅ Do (Check off to earn)</option>
+                                                <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label class="form-label" for="chkItemWeight">Weight</label>
+                                            <div class="weight-input-wrap" title="Assign any custom multiplier (e.g. 1, 2, 5, 50)">
+                                                <input type="number" id="chkItemWeight" step="any" min="0.1" value="1">
+                                                <span>x</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <label class="checkbox-label" for="chkItemDisciplineToggle" style="font-size:0.82rem;">
+                                        <input type="checkbox" id="chkItemDisciplineToggle" checked class="form-checkbox">
+                                        <span id="chkItemDisciplineLabel">🎯 Count in Discipline Score</span>
+                                    </label>
+                                    <div class="btn-row" style="justify-content:flex-end;">
+                                        <button type="button" onclick="closeChecklistEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
+                                        <button type="button" id="saveChkItemBtn" onclick="saveDraftChecklistItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
+                                    </div>
+                                </div>
+
+                                <div id="blockDraftChecklistContainer" class="stack-sm">
+                                    <!-- Populated dynamically -->
+                                </div>
+                            </div>
+
                             <div class="form-actions">
-                                <button type="submit" class="btn btn-primary">Save Template</button>
+                                <button type="submit" class="btn btn-primary">+ Add Schedule Block</button>
                             </div>
                         </form>
                     </div>
 
-                    <div class="panel">
-                        <div class="panel-header">
-                            <div>
-                                <h3 class="panel-title">Saved Templates &amp; Timetables</h3>
-                                <p class="panel-sub">Click <strong>View</strong> to inspect full timeline, splits &amp; checklists. Drag ⋮⋮ to reorder.</p>
-                            </div>
-                        </div>
-                        <div class="search-input-wrap">
-                            <input type="text" id="templateSearchInput" oninput="renderTemplatesList(); toggleSearchClearBtn(this)" placeholder="🔍 Search templates by name or activity..." class="form-input">
-                            <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('templateSearchInput')" aria-label="Clear search" title="Clear search">✕</button>
-                        </div>
-                        <div id="templateListContainer" class="template-scroll-box stack-md">
-                            <!-- Populated dynamically -->
-                        </div>
-                    </div>
                 </div>
-
-                <!-- Right Column: Roomy Hourly Block Builder -->
-                <div class="panel">
-                    <div class="panel-header">
-                        <div>
-                            <h3 class="panel-title">2. Add Hourly Block To Template</h3>
-                            <p class="panel-sub">Assign time windows, unlimited category splits, and nested routine checklists.</p>
-                        </div>
-                    </div>
-                    <form id="blockForm" onsubmit="handleBlockSubmit(event)" class="stack-md">
-                        <div id="blockCopyBanner" class="copy-clone-banner hidden">
-                            <span id="blockCopyBannerText">Cloned block ready — pick a Target Template below.</span>
-                            <button type="button" onclick="cancelBlockEdit()" class="btn btn-secondary btn-sm">Clear</button>
-                        </div>
-                        <div>
-                            <label class="form-label" for="blockTemplateSelect">Select Target Template</label>
-                            <select id="blockTemplateSelect" required class="form-select">
-                                <!-- Populated dynamically -->
-                            </select>
-                        </div>
-
-                        <div class="form-grid-2">
-                            <div>
-                                <label class="form-label" for="blockStartTime">Start Time</label>
-                                <input type="time" id="blockStartTime" required class="form-input">
-                            </div>
-                            <div>
-                                <label class="form-label" for="blockEndTime">End Time</label>
-                                <input type="time" id="blockEndTime" required class="form-input">
-                            </div>
-                        </div>
-
-                        <div class="form-grid-2">
-                            <div>
-                                <label class="form-label" for="blockCategorySelect">Primary Category</label>
-                                <select id="blockCategorySelect" required class="form-select">
-                                    <!-- Populated dynamically -->
-                                </select>
-                            </div>
-                            <div>
-                                <label class="form-label" for="blockSubcategorySelect">Primary Subcategory</label>
-                                <select id="blockSubcategorySelect" class="form-select">
-                                    <!-- Populated dynamically -->
-                                </select>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label class="form-label" for="blockLabel">Activity Label / Description</label>
-                            <input type="text" id="blockLabel" placeholder="e.g. Office Hours / Morning Routine" required class="form-input">
-                        </div>
-
-                        <!-- Optional Unlimited Template Block Split -->
-                        <div class="split-container">
-                            <div class="split-header">
-                                <label class="checkbox-label" for="enableBlockSplitToggle">
-                                    <input type="checkbox" id="enableBlockSplitToggle" onchange="toggleBlockSplitSection(this)" class="form-checkbox">
-                                    <span>Split block across categories / subcategories?</span>
-                                </label>
-                                <span class="split-hint">Unlimited splits • Exact hrs/mins or %</span>
-                            </div>
-
-                            <div id="blockSplitSection" class="split-body hidden">
-                                <div class="split-count-bar">
-                                    <span class="form-label-inline">Category Splits (<span id="blockSplitCountBadge">2</span>)</span>
-                                    <button type="button" onclick="addBlockSplitRow()" class="btn btn-secondary btn-sm">+ Add Split</button>
-                                </div>
-
-                                <div id="dynamicBlockSplitRows" class="stack-sm">
-                                    <!-- Populated dynamically -->
-                                </div>
-
-                                <div class="split-footer">
-                                    <span>Unallocated Block Time (Kept Free):</span>
-                                    <span id="blockBufferRemainderLabel" class="remainder-val warning">0 hrs (0%)</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- Repeatable Recursive Checklist Builder -->
-                        <div class="sub-panel stack-sm">
-                            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                                <span class="form-label" style="margin-bottom:0;">📋 Block Checklist Items <span id="blockDraftChecklistCount" class="font-mono" style="color:var(--accent-cyan);"></span></span>
-                                <div class="btn-row">
-                                    <button type="button" id="toggleBlockChecklistCollapseBtn" onclick="toggleBlockDraftChecklistSection()" class="btn btn-secondary btn-sm hidden" title="Collapse or expand checklist items">▾ Collapse</button>
-                                    <button type="button" id="copyDraftChecklistBtn" onclick="copyDraftChecklist()" class="btn btn-secondary btn-sm hidden" title="Copy these checklist items">📋 Copy</button>
-                                    <button type="button" id="pasteDraftChecklistBtn" onclick="handlePasteDraftChecklistClick()" class="btn btn-secondary btn-sm hidden" title="Paste copied checklist items">📥 Paste</button>
-                                    <button type="button" id="pushDraftChecklistBtn" onclick="openPushChecklistModal()" class="btn btn-copy btn-sm hidden" title="Push this checklist to matching blocks in other templates">📤 Push</button>
-                                    <button type="button" id="toggleChecklistInputBtn" onclick="openChecklistEntryBox()" class="btn btn-secondary btn-sm">+ Add Checklist</button>
-                                </div>
-                            </div>
-
-                            <!-- Inline Append / Replace Choice when Pasting into Non-Empty Checklist -->
-                            <div id="checklistPasteOptionsBar" class="paste-options-bar hidden">
-                                <span id="pasteOptionsSummary" style="font-size:0.76rem; color:var(--text-primary); font-weight:600;">Paste items:</span>
-                                <div class="btn-row">
-                                    <button type="button" onclick="applyPastedChecklist('append')" class="btn btn-success btn-sm">+ Append</button>
-                                    <button type="button" onclick="applyPastedChecklist('replace')" class="btn btn-primary btn-sm">↻ Replace</button>
-                                    <button type="button" onclick="closePasteOptionsBar()" class="btn btn-secondary btn-sm">Cancel</button>
-                                </div>
-                            </div>
-
-                            <div id="blockChecklistEntryBox" class="stack-sm hidden" style="padding-top:0.65rem; border-top:1px solid var(--border-subtle);">
-                                <div id="chkItemParentBanner" class="sub-parent-target-banner hidden">
-                                    <span id="chkItemParentBannerText"></span>
-                                    <button type="button" onclick="clearBlockChecklistParentTarget()" class="btn btn-secondary btn-sm">Top-Level</button>
-                                </div>
-                                <div>
-                                    <label class="form-label" for="chkItemTitle">Checklist Title</label>
-                                    <input type="text" id="chkItemTitle" placeholder="e.g. Iron clothes / Avoid phone in bed" class="form-input">
-                                </div>
-                                <div>
-                                    <label class="form-label" for="chkItemDesc">Description (Optional)</label>
-                                    <textarea id="chkItemDesc" rows="2" placeholder="Any extra details..." class="form-input"></textarea>
-                                </div>
-                                <div id="chkItemParentScoreHint" class="parent-score-hint hidden">
-                                    ℹ️ This item contains sub-checklists — its sub-checklists carry the discipline score automatically.
-                                </div>
-                                <div id="chkItemLeafScoreRow" class="weight-polarity-row">
-                                    <div>
-                                        <label class="form-label" for="chkItemKind">Rule Type</label>
-                                        <select id="chkItemKind" class="form-select">
-                                            <option value="do">✅ Do (Check off to earn)</option>
-                                            <option value="avoid">🛡️ Avoid (Don't do — guardrail)</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label class="form-label" for="chkItemWeight">Weight</label>
-                                        <div class="weight-input-wrap" title="Assign any custom multiplier (e.g. 1, 2, 5, 50)">
-                                            <input type="number" id="chkItemWeight" step="any" min="0.1" value="1">
-                                            <span>x</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <label class="checkbox-label" for="chkItemDisciplineToggle" style="font-size:0.82rem;">
-                                    <input type="checkbox" id="chkItemDisciplineToggle" checked class="form-checkbox">
-                                    <span>🎯 Count in Discipline Score</span>
-                                </label>
-                                <div class="btn-row" style="justify-content:flex-end;">
-                                    <button type="button" onclick="closeChecklistEntryBox()" class="btn btn-secondary btn-sm">Cancel</button>
-                                    <button type="button" id="saveChkItemBtn" onclick="saveDraftChecklistItem()" class="btn btn-success btn-sm">Add Entry ✓</button>
-                                </div>
-                            </div>
-
-                            <div id="blockDraftChecklistContainer" class="stack-sm">
-                                <!-- Populated dynamically -->
-                            </div>
-                        </div>
-
-                        <div class="form-actions">
-                            <button type="submit" class="btn btn-primary">+ Add Schedule Block</button>
-                        </div>
-                    </form>
-                </div>
-
             </div>
 
             <!-- Category Manager Card -->
-            <div class="panel">
+            <div class="panel layout-panel" id="panel-category-manager" data-panel-id="panel-category-manager">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">3. Manage Categories</h3>
@@ -1129,7 +1149,7 @@
             </div>
 
             <!-- Configured Categories -->
-            <div class="panel">
+            <div class="panel layout-panel" id="panel-configured-categories" data-panel-id="panel-configured-categories">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">Configured Categories</h3>
@@ -1191,8 +1211,7 @@
             </div>
         </div>
 
-        <!-- ================= DAY DISCIPLINE INSPECTOR & EDITOR MODAL ================= -->
-<!-- ================= CALENDAR INDIVIDUAL CHECK EDIT / MOVE MODAL ================= -->
+        <!-- ================= CALENDAR INDIVIDUAL CHECK EDIT / MOVE MODAL ================= -->
         <div id="calEditAdHocModal" class="modal-backdrop hidden" onclick="handleCalEditAdHocBackdropClick(event)">
             <div class="modal-card" style="max-width: 500px;">
                 <div class="panel-header">
@@ -1217,10 +1236,10 @@
                         <input type="date" id="calEditAdHocDate" class="form-input font-mono">
                     </div>
                     <div id="calEditAdHocParentHint" class="parent-score-hint hidden">
-                        ℹ️ This check has sub-checklists — its sub-checklists carry the discipline score automatically.
+                        ℹ️ This check has sub-checklists — by default only sub-items score. Toggle <strong>Count in Discipline Score</strong> below to also score this parent itself using its weight.
                     </div>
                     <div id="calEditAdHocLeafRow" class="weight-polarity-row">
-                        <div>
+                        <div id="calEditAdHocKindWrap">
                             <label class="form-label" for="calEditAdHocKind">Rule Type</label>
                             <select id="calEditAdHocKind" class="form-select">
                                 <option value="do">✅ Do (Check off to earn)</option>
@@ -1237,7 +1256,7 @@
                     </div>
                     <label class="checkbox-label" for="calEditAdHocDiscipline" style="font-size:0.84rem;">
                         <input type="checkbox" id="calEditAdHocDiscipline" checked class="form-checkbox">
-                        <span>🎯 Count in Discipline Score</span>
+                        <span id="calEditAdHocDisciplineLabel">🎯 Count in Discipline Score</span>
                     </label>
                     <div class="form-actions" style="gap:0.5rem;">
                         <button type="button" onclick="closeCalEditAdHocModal()" class="btn btn-secondary">Cancel</button>
@@ -1246,6 +1265,8 @@
                 </form>
             </div>
         </div>
+
+        <!-- ================= DAY DISCIPLINE INSPECTOR & EDITOR MODAL ================= -->
         <div id="dayInspectorModal" class="modal-backdrop hidden" onclick="handleDayInspectorBackdropClick(event)">
             <div id="dayInspectorCard" class="modal-card" style="max-width: 760px;">
                 <div class="panel-header">
@@ -1486,8 +1507,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=11"></script>
-    <script src="render.js?v=11"></script>
-    <script src="handlers.js?v=11"></script>
+    <script src="state.js?v=13"></script>
+    <script src="render.js?v=13"></script>
+    <script src="handlers.js?v=13"></script>
 </body>
 </html>

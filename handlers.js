@@ -102,9 +102,14 @@ function switchTab(tabId, pushHistory = true, slideDirection = null, forceApply 
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
-    if (tabId === 'calendar') {
+    if (typeof applyPanelLayoutToDom === 'function') {
+        applyPanelLayoutToDom();
+    }
+
+    if (isPanelCurrentlyVisible('panel-calendar')) {
         renderCalendarMatrix();
-    } else if (tabId === 'tasks') {
+    }
+    if (tabId === 'tasks') {
         switchTasksSubtab(activeTasksSubtab || 'action', false);
     }
 }
@@ -118,16 +123,29 @@ function switchTasksSubtab(subtab, savePref = true) {
     const packsBtn = document.getElementById('subbtn-checklist-packs');
     const actionPanel = document.getElementById('tasksSubtab-action');
     const packsPanel = document.getElementById('tasksSubtab-packs');
+    const subtabBar = document.getElementById('tasksSubtabBar');
 
+    const layout = getNormalizedPanelLayout();
+    const bothInTasksTab = layout.tasks.includes('panel-action-tasks') && layout.tasks.includes('panel-checklist-packs');
+    const useSubtabs = bothInTasksTab && !isLayoutMode;
+
+    if (subtabBar) subtabBar.classList.toggle('hidden', !useSubtabs);
     if (actionBtn) actionBtn.classList.toggle('active', activeTasksSubtab === 'action');
     if (packsBtn) packsBtn.classList.toggle('active', activeTasksSubtab === 'packs');
-    if (actionPanel) actionPanel.classList.toggle('hidden', activeTasksSubtab !== 'action');
-    if (packsPanel) packsPanel.classList.toggle('hidden', activeTasksSubtab !== 'packs');
 
-    if (activeTasksSubtab === 'packs') {
+    if (useSubtabs) {
+        if (actionPanel) actionPanel.classList.toggle('hidden', activeTasksSubtab !== 'action');
+        if (packsPanel) packsPanel.classList.toggle('hidden', activeTasksSubtab !== 'packs');
+    } else {
+        if (actionPanel) actionPanel.classList.remove('hidden');
+        if (packsPanel) packsPanel.classList.remove('hidden');
+    }
+
+    if (activeTasksSubtab === 'packs' || !useSubtabs) {
         renderChecklistPacksList();
         renderPackDraftItems();
-    } else {
+    }
+    if (activeTasksSubtab === 'action' || !useSubtabs) {
         renderTaskQueueList();
         renderTaskDraftSubItems();
     }
@@ -188,8 +206,13 @@ document.addEventListener('keydown', (e) => {
             return;
         }
 
+        if (isLayoutMode) {
+            swipeStart = null;
+            return;
+        }
+
         const target = e.target;
-        if (!target || target.closest('input, textarea, select, .drag-handle, .split-slider, .modal-backdrop, .app-header, [data-no-swipe]')) {
+        if (!target || target.closest('input, textarea, select, .drag-handle, .layout-panel-handle, .split-slider, .modal-backdrop, .app-header, [data-no-swipe]')) {
             swipeStart = null;
             return;
         }
@@ -956,8 +979,9 @@ function deleteActionTaskSubItem(taskId, itemId) {
 }
 
 function jumpToEditActionTask(taskId) {
-    switchTab('tasks');
-    switchTasksSubtab('action');
+    const targetTab = getPanelCurrentTab('panel-action-tasks');
+    switchTab(targetTab);
+    if (targetTab === 'tasks') switchTasksSubtab('action');
     editQueueTask(taskId);
 }
 
@@ -968,12 +992,6 @@ function jumpToEditActionTask(taskId) {
 let editingAdHocState = null; // { dateStr, itemId }
 let quickCheckParentTargetId = null;
 
-function updateQuickCheckScoreVisibility(isParentItem) {
-    const row = document.getElementById('quickCheckLeafScoreRow');
-    const hint = document.getElementById('quickCheckParentScoreHint');
-    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
-    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
-}
 
 function clearQuickCheckParentTarget() {
     quickCheckParentTargetId = null;
@@ -1020,6 +1038,19 @@ function closeQuickCheckForm() {
     if (cEl) cEl.checked = true;
 }
 
+function updateQuickCheckScoreVisibility(isParentItem) {
+    const kindWrap = document.getElementById('quickCheckKindWrap');
+    const hint = document.getElementById('quickCheckParentScoreHint');
+    const labelEl = document.getElementById('quickCheckDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', Boolean(isParentItem));
+    if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+    if (labelEl) {
+        labelEl.innerText = isParentItem
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
+}
+
 function saveQuickCheckItem() {
     const titleEl = document.getElementById('quickCheckTitle');
     const descEl = document.getElementById('quickCheckDesc');
@@ -1047,11 +1078,13 @@ function saveQuickCheckItem() {
         if (found) {
             found.item.title = title;
             found.item.description = description;
-            if (!hasSubItems(found.item)) {
+            found.item.weight = weight;
+            if (hasSubItems(found.item)) {
+                found.item.parentCountInDiscipline = countInDiscipline;
+            } else {
                 found.item.kind = kind;
-                found.item.weight = weight;
+                found.item.countInDiscipline = countInDiscipline;
             }
-            found.item.countInDiscipline = countInDiscipline;
         }
         closeQuickCheckForm();
         saveData();
@@ -1071,6 +1104,7 @@ function saveQuickCheckItem() {
             slipped: false,
             slipNote: '',
             countInDiscipline,
+            parentCountInDiscipline: false,
             subItems: []
         };
         if (quickCheckParentTargetId) {
@@ -1096,6 +1130,7 @@ function editAdHocChecklistItem(dateStr, itemId) {
     const found = findItemInTree(list, itemId);
     if (!found) return;
     const item = found.item;
+    const isParent = hasSubItems(item);
 
     editingAdHocState = { dateStr, itemId };
     clearQuickCheckParentTarget();
@@ -1105,12 +1140,47 @@ function editAdHocChecklistItem(dateStr, itemId) {
     document.getElementById('quickCheckDesc').value = item.description || '';
     if (document.getElementById('quickCheckKind')) document.getElementById('quickCheckKind').value = getItemKind(item);
     if (document.getElementById('quickCheckWeight')) document.getElementById('quickCheckWeight').value = String(getItemWeight(item));
-    document.getElementById('quickCheckDisciplineToggle').checked = (item.countInDiscipline !== false);
-    updateQuickCheckScoreVisibility(hasSubItems(item));
+    document.getElementById('quickCheckDisciplineToggle').checked = isParent
+        ? (item.parentCountInDiscipline === true)
+        : (item.countInDiscipline !== false);
+    updateQuickCheckScoreVisibility(isParent);
     const saveBtn = box.querySelector('.btn-success');
     if (saveBtn) saveBtn.innerText = 'Update Quick Check ✓';
     box.classList.remove('hidden');
     document.getElementById('quickCheckTitle').focus();
+}
+
+function toggleAdHocItemDiscipline(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const found = findItemInTree(list, itemId);
+    if (!found) return;
+    if (hasSubItems(found.item)) {
+        found.item.parentCountInDiscipline = !(found.item.parentCountInDiscipline === true);
+    } else {
+        found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    }
+    saveData();
+}
+
+function toggleAdHocSubItemsScore(dateStr, itemId) {
+    ensureChecklistCollections(appData);
+    const list = appData.adHocChecklists[dateStr] || [];
+    const found = findItemInTree(list, itemId);
+    if (!found || !hasSubItems(found.item)) return;
+
+    const anySubScored = hasAnyScoredDescendantLeaf(found.item);
+    if (anySubScored) {
+        setAllDescendantLeavesDiscipline(found.item, false);
+        found.item.parentCountInDiscipline = true;
+        saveData();
+        showQuickToast(`🎯 "${found.item.title}" counts as ${formatWeightBadge(getItemWeight(found.item))} (sub-items muted)`);
+    } else {
+        setAllDescendantLeavesDiscipline(found.item, true);
+        found.item.parentCountInDiscipline = false;
+        saveData();
+        showQuickToast(`✓ Sub-items inside "${found.item.title}" re-enabled`);
+    }
 }
 
 function toggleAdHocChecklistItem(dateStr, itemId) {
@@ -1123,14 +1193,6 @@ function toggleAdHocChecklistItem(dateStr, itemId) {
     toggleLiveChecklistNode('adhoc', dateStr, '', itemId, dateStr, `today:adhoc:${dateStr}`, targetChecked);
 }
 
-function toggleAdHocItemDiscipline(dateStr, itemId) {
-    ensureChecklistCollections(appData);
-    const list = appData.adHocChecklists[dateStr] || [];
-    const found = findItemInTree(list, itemId);
-    if (!found) return;
-    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
-    saveData();
-}
 
 function deleteAdHocChecklistItem(dateStr, itemId) {
     ensureChecklistCollections(appData);
@@ -1312,12 +1374,17 @@ function togglePackItemCustomSchedule(enabled) {
 }
 
 function updatePackItemScoreVisibility(isParentItem) {
-    const row = document.getElementById('packItemLeafScoreRow');
+    const kindWrap = document.getElementById('packItemKindWrap');
     const hint = document.getElementById('packItemParentScoreHint');
-    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    const labelEl = document.getElementById('packItemDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', Boolean(isParentItem));
     if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+    if (labelEl) {
+        labelEl.innerText = isParentItem
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
 }
-
 function clearPackItemParentTarget() {
     targetDraftPackParentId = null;
     const banner = document.getElementById('packItemParentBanner');
@@ -1346,14 +1413,19 @@ function openPackItemEntryBox(editItemId = null, parentId = null) {
         const found = findItemInTree(currentPackDraftItems, editItemId);
         if (found) {
             const item = found.item;
+            const isParent = hasSubItems(item);
             editingDraftPackItemId = editItemId;
             clearPackItemParentTarget();
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
             if (kindSel) kindSel.value = getItemKind(item);
             if (weightInp) weightInp.value = String(getItemWeight(item));
-            if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
-            updatePackItemScoreVisibility(hasSubItems(item));
+            if (discToggle) {
+                discToggle.checked = isParent
+                    ? (item.parentCountInDiscipline === true)
+                    : (item.countInDiscipline !== false);
+            }
+            updatePackItemScoreVisibility(isParent);
 
             const hasCustom = Boolean(item.schedule && item.schedule.type);
             if (customSchToggle) customSchToggle.checked = hasCustom;
@@ -1508,11 +1580,13 @@ function saveDraftPackItem() {
     if (existing) {
         existing.title = title;
         existing.description = description;
-        if (!hasSubItems(existing)) {
+        existing.weight = weight;
+        if (hasSubItems(existing)) {
+            existing.parentCountInDiscipline = countInDiscipline;
+        } else {
             existing.kind = kind;
-            existing.weight = weight;
+            existing.countInDiscipline = countInDiscipline;
         }
-        existing.countInDiscipline = countInDiscipline;
         existing.schedule = itemSchedule;
     } else {
         const newItem = {
@@ -1522,6 +1596,7 @@ function saveDraftPackItem() {
             kind,
             weight,
             countInDiscipline,
+            parentCountInDiscipline: false,
             schedule: itemSchedule,
             createdAt: getLocalDateKey(),
             completedDates: [],
@@ -1546,11 +1621,29 @@ function saveDraftPackItem() {
     closePackItemEntryBox();
     renderPackDraftItems();
 }
-
+function toggleDraftPackSubItemsMute(itemId) {
+    const found = findItemInTree(currentPackDraftItems, itemId);
+    if (!found || !hasSubItems(found.item)) return;
+    const anySubScored = hasAnyScoredDescendantLeaf(found.item);
+    if (anySubScored) {
+        setAllDescendantLeavesDiscipline(found.item, false);
+        found.item.parentCountInDiscipline = true;
+        showQuickToast(`🎯 "${found.item.title}" counts as ${formatWeightBadge(getItemWeight(found.item))} (sub-items muted)`);
+    } else {
+        setAllDescendantLeavesDiscipline(found.item, true);
+        found.item.parentCountInDiscipline = false;
+        showQuickToast(`✓ Sub-items inside "${found.item.title}" re-enabled`);
+    }
+    renderPackDraftItems();
+}
 function toggleDraftPackItemDiscipline(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found) return;
-    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    if (hasSubItems(found.item)) {
+        found.item.parentCountInDiscipline = !(found.item.parentCountInDiscipline === true);
+    } else {
+        found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    }
     renderPackDraftItems();
 }
 
@@ -1826,8 +1919,9 @@ function unskipPackOnDate(packId, dateStr) {
 }
 
 function jumpToEditPackItem(packId, itemId) {
-    switchTab('tasks');
-    switchTasksSubtab('packs');
+    const targetTab = getPanelCurrentTab('panel-checklist-packs');
+    switchTab(targetTab);
+    if (targetTab === 'tasks') switchTasksSubtab('packs');
     editChecklistPack(packId, itemId);
 }
 
@@ -2039,8 +2133,9 @@ function toggleCalendarDateSelection(dateStr) {
 }
 
 function jumpToEditChecklistPack(packId) {
-    switchTab('tasks');
-    switchTasksSubtab('packs');
+    const targetTab = getPanelCurrentTab('panel-checklist-packs');
+    switchTab(targetTab);
+    if (targetTab === 'tasks') switchTasksSubtab('packs');
     editChecklistPack(packId);
 }
 
@@ -2157,6 +2252,7 @@ function openCalEditSingleAdHoc(dateStr, itemId) {
     const found = findItemInTree(list, itemId);
     if (!found) return;
     const item = found.item;
+    const isParent = hasSubItems(item);
 
     calEditAdHocState = { mode: 'single', dateStr, itemId };
 
@@ -2168,10 +2264,18 @@ function openCalEditSingleAdHoc(dateStr, itemId) {
     document.getElementById('calEditAdHocDate').value = dateStr;
     document.getElementById('calEditAdHocKind').value = getItemKind(item);
     document.getElementById('calEditAdHocWeight').value = String(getItemWeight(item));
-    document.getElementById('calEditAdHocDiscipline').checked = (item.countInDiscipline !== false);
+    document.getElementById('calEditAdHocDiscipline').checked = isParent
+        ? (item.parentCountInDiscipline === true)
+        : (item.countInDiscipline !== false);
 
-    const isParent = hasSubItems(item);
-    document.getElementById('calEditAdHocLeafRow').classList.toggle('hidden', isParent);
+    const kindWrap = document.getElementById('calEditAdHocKindWrap');
+    const discLabel = document.getElementById('calEditAdHocDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', isParent);
+    if (discLabel) {
+        discLabel.innerText = isParent
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
     document.getElementById('calEditAdHocParentHint').classList.toggle('hidden', !isParent);
 
     document.getElementById('calEditAdHocModal').classList.remove('hidden');
@@ -2182,6 +2286,8 @@ function openCalEditSingleAdHoc(dateStr, itemId) {
 function openCalEditGroupAdHoc(groupId) {
     const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
     if (!group) return;
+    const isParent = group.hasSubItems;
+    const firstItem = group.occurrences[0] ? group.occurrences[0].item : null;
 
     calEditAdHocState = { mode: 'group', groupId };
 
@@ -2192,10 +2298,19 @@ function openCalEditGroupAdHoc(groupId) {
     document.getElementById('calEditAdHocDateWrap').classList.add('hidden');
     document.getElementById('calEditAdHocKind').value = group.kind;
     document.getElementById('calEditAdHocWeight').value = String(group.weight);
-    document.getElementById('calEditAdHocDiscipline').checked = group.countInDiscipline;
+    document.getElementById('calEditAdHocDiscipline').checked = isParent
+        ? Boolean(firstItem && firstItem.parentCountInDiscipline === true)
+        : group.countInDiscipline;
 
-    document.getElementById('calEditAdHocLeafRow').classList.toggle('hidden', group.hasSubItems);
-    document.getElementById('calEditAdHocParentHint').classList.toggle('hidden', !group.hasSubItems);
+    const kindWrap = document.getElementById('calEditAdHocKindWrap');
+    const discLabel = document.getElementById('calEditAdHocDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', isParent);
+    if (discLabel) {
+        discLabel.innerText = isParent
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
+    document.getElementById('calEditAdHocParentHint').classList.toggle('hidden', !isParent);
 
     document.getElementById('calEditAdHocModal').classList.remove('hidden');
     pushModalHistory('calEditAdHoc');
@@ -2244,11 +2359,13 @@ function handleCalEditAdHocSubmit(e) {
         const item = list[idx];
         item.title = title;
         item.description = description;
-        if (!hasSubItems(item)) {
+        item.weight = weight;
+        if (hasSubItems(item)) {
+            item.parentCountInDiscipline = countInDiscipline;
+        } else {
             item.kind = kind;
-            item.weight = weight;
+            item.countInDiscipline = countInDiscipline;
         }
-        item.countInDiscipline = countInDiscipline;
 
         let movedMsg = '✅ Check updated';
         if (newDateStr && newDateStr !== dateStr) {
@@ -2284,11 +2401,13 @@ function handleCalEditAdHocSubmit(e) {
         group.occurrences.forEach(({ item }) => {
             item.title = title;
             item.description = description;
-            if (!hasSubItems(item)) {
+            item.weight = weight;
+            if (hasSubItems(item)) {
+                item.parentCountInDiscipline = countInDiscipline;
+            } else {
                 item.kind = kind;
-                item.weight = weight;
+                item.countInDiscipline = countInDiscipline;
             }
-            item.countInDiscipline = countInDiscipline;
             newGroupId = makeSafeGroupId(makeAdHocRawGroupKey(item));
         });
 
@@ -2917,10 +3036,16 @@ let editingDraftTaskSubId = null;
 let targetDraftTaskSubParentId = null;
 
 function updateTaskSubScoreVisibility(isParentItem) {
-    const row = document.getElementById('taskSubLeafScoreRow');
+    const kindWrap = document.getElementById('taskSubKindWrap');
     const hint = document.getElementById('taskSubParentScoreHint');
-    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    const labelEl = document.getElementById('taskSubDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', Boolean(isParentItem));
     if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+    if (labelEl) {
+        labelEl.innerText = isParentItem
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
 }
 
 function clearTaskSubParentTarget() {
@@ -2950,14 +3075,19 @@ function openTaskSubItemEntryBox(editItemId = null, parentId = null) {
     if (editItemId) {
         const found = findItemInTree(currentTaskDraftSubItems, editItemId);
         if (found) {
+            const isParent = hasSubItems(found.item);
             editingDraftTaskSubId = editItemId;
             clearTaskSubParentTarget();
             titleInp.value = found.item.title || '';
             descInp.value = found.item.description || '';
             if (kindSel) kindSel.value = getItemKind(found.item);
             if (weightInp) weightInp.value = String(getItemWeight(found.item));
-            if (discToggle) discToggle.checked = (found.item.countInDiscipline !== false);
-            updateTaskSubScoreVisibility(hasSubItems(found.item));
+            if (discToggle) {
+                discToggle.checked = isParent
+                    ? (found.item.parentCountInDiscipline === true)
+                    : (found.item.countInDiscipline !== false);
+            }
+            updateTaskSubScoreVisibility(isParent);
             if (saveBtn) saveBtn.innerText = 'Update Sub-Item ✓';
         }
     } else {
@@ -3028,11 +3158,13 @@ function saveDraftTaskSubItem() {
         if (found) {
             found.item.title = title;
             found.item.description = description;
-            if (!hasSubItems(found.item)) {
+            found.item.weight = weight;
+            if (hasSubItems(found.item)) {
+                found.item.parentCountInDiscipline = countInDiscipline;
+            } else {
                 found.item.kind = kind;
-                found.item.weight = weight;
+                found.item.countInDiscipline = countInDiscipline;
             }
-            found.item.countInDiscipline = countInDiscipline;
         }
     } else {
         const newSub = {
@@ -3042,6 +3174,7 @@ function saveDraftTaskSubItem() {
             kind,
             weight,
             countInDiscipline,
+            parentCountInDiscipline: false,
             done: false,
             slipped: false,
             slipNote: '',
@@ -3063,11 +3196,29 @@ function saveDraftTaskSubItem() {
     closeTaskSubItemEntryBox();
     renderTaskDraftSubItems();
 }
-
+function toggleDraftTaskSubItemsMute(itemId) {
+    const found = findItemInTree(currentTaskDraftSubItems, itemId);
+    if (!found || !hasSubItems(found.item)) return;
+    const anySubScored = hasAnyScoredDescendantLeaf(found.item);
+    if (anySubScored) {
+        setAllDescendantLeavesDiscipline(found.item, false);
+        found.item.parentCountInDiscipline = true;
+        showQuickToast(`🎯 "${found.item.title}" counts as ${formatWeightBadge(getItemWeight(found.item))} (sub-items muted)`);
+    } else {
+        setAllDescendantLeavesDiscipline(found.item, true);
+        found.item.parentCountInDiscipline = false;
+        showQuickToast(`✓ Sub-items inside "${found.item.title}" re-enabled`);
+    }
+    renderTaskDraftSubItems();
+}
 function toggleDraftTaskSubItemDiscipline(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found) return;
-    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    if (hasSubItems(found.item)) {
+        found.item.parentCountInDiscipline = !(found.item.parentCountInDiscipline === true);
+    } else {
+        found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    }
     renderTaskDraftSubItems();
 }
 
@@ -3110,6 +3261,8 @@ function cancelQueueTaskEdit() {
     document.getElementById('queueTaskCustomDeadline').value = '';
     const wEl = document.getElementById('queueTaskWeight');
     if (wEl) wEl.value = '1';
+    const pScoreEl = document.getElementById('queueTaskParentScoreToggle');
+    if (pScoreEl) pScoreEl.checked = false;
     handleQueueCategoryChange();
     renderTaskDraftSubItems();
     setFormEditMode('taskQueueForm', false, 'Update Task ✓', '+ Add Action Task');
@@ -3124,12 +3277,12 @@ function handleTaskQueueSubmit(e) {
     const horizonSelect = document.getElementById('queueTaskHorizon');
     const customDeadlineInput = document.getElementById('queueTaskCustomDeadline');
     const weightInput = document.getElementById('queueTaskWeight');
+    const parentScoreToggle = document.getElementById('queueTaskParentScoreToggle');
 
     const title = titleInput.value.trim();
     const description = textInput.value.trim();
     if (!title) return;
 
-    // Flush any unsaved inline sub-item before saving the task
     const pendingSubTitle = document.getElementById('taskSubItemTitle') ? document.getElementById('taskSubItemTitle').value.trim() : '';
     if (pendingSubTitle) {
         saveDraftTaskSubItem();
@@ -3137,6 +3290,7 @@ function handleTaskQueueSubmit(e) {
 
     const subcategoryId = subSelect ? subSelect.value : 'sub_general';
     const weight = normalizeWeight(weightInput ? weightInput.value : 1);
+    const parentCountInDiscipline = parentScoreToggle ? parentScoreToggle.checked : false;
     const subItemsToSave = cloneChecklistTreePreserveHistory(currentTaskDraftSubItems, 'boolean');
 
     if (!appData.tasksQueue) appData.tasksQueue = [];
@@ -3160,6 +3314,7 @@ function handleTaskQueueSubmit(e) {
             task.deadline = deadlineIso;
             task.weight = weight;
             task.countInDiscipline = true;
+            task.parentCountInDiscipline = parentCountInDiscipline;
             task.subItems = subItemsToSave;
         }
         cancelQueueTaskEdit();
@@ -3174,6 +3329,7 @@ function handleTaskQueueSubmit(e) {
             deadline: deadlineIso,
             weight: weight,
             countInDiscipline: true,
+            parentCountInDiscipline,
             subItems: subItemsToSave,
             createdAt: new Date().toISOString(),
             completed: false,
@@ -3183,6 +3339,7 @@ function handleTaskQueueSubmit(e) {
         textInput.value = '';
         customDeadlineInput.value = '';
         if (weightInput) weightInput.value = '1';
+        if (parentScoreToggle) parentScoreToggle.checked = false;
         currentTaskDraftSubItems = [];
         closeTaskSubItemEntryBox();
         handleQueueCategoryChange();
@@ -3209,6 +3366,8 @@ function editQueueTask(id) {
     document.getElementById('queueTaskCustomDeadline').value = toLocalDatetimeString(task.deadline);
     const weightInput = document.getElementById('queueTaskWeight');
     if (weightInput) weightInput.value = String(getItemWeight(task));
+    const parentScoreToggle = document.getElementById('queueTaskParentScoreToggle');
+    if (parentScoreToggle) parentScoreToggle.checked = (task.parentCountInDiscipline === true);
 
     currentTaskDraftSubItems = cloneChecklistTreePreserveHistory(task.subItems || [], 'boolean');
     closeTaskSubItemEntryBox();
@@ -3558,10 +3717,16 @@ let editingDraftChecklistId = null;
 let targetDraftBlockChkParentId = null;
 
 function updateBlockChkScoreVisibility(isParentItem) {
-    const row = document.getElementById('chkItemLeafScoreRow');
+    const kindWrap = document.getElementById('chkItemKindWrap');
     const hint = document.getElementById('chkItemParentScoreHint');
-    if (row) row.classList.toggle('hidden', Boolean(isParentItem));
+    const labelEl = document.getElementById('chkItemDisciplineLabel');
+    if (kindWrap) kindWrap.classList.toggle('hidden', Boolean(isParentItem));
     if (hint) hint.classList.toggle('hidden', !Boolean(isParentItem));
+    if (labelEl) {
+        labelEl.innerText = isParentItem
+            ? '🎯 Count this parent itself in Discipline Score'
+            : '🎯 Count in Discipline Score';
+    }
 }
 
 function clearBlockChecklistParentTarget() {
@@ -3574,11 +3739,29 @@ function openChecklistEntryBoxForParent(parentId) {
 isBlockDraftChecklistCollapsed = false;
     openChecklistEntryBox(null, parentId);
 }
-
+function toggleDraftBlockSubItemsMute(itemId) {
+    const found = findItemInTree(currentBlockDraftChecklist, itemId);
+    if (!found || !hasSubItems(found.item)) return;
+    const anySubScored = hasAnyScoredDescendantLeaf(found.item);
+    if (anySubScored) {
+        setAllDescendantLeavesDiscipline(found.item, false);
+        found.item.parentCountInDiscipline = true;
+        showQuickToast(`🎯 "${found.item.title}" counts as ${formatWeightBadge(getItemWeight(found.item))} (sub-items muted)`);
+    } else {
+        setAllDescendantLeavesDiscipline(found.item, true);
+        found.item.parentCountInDiscipline = false;
+        showQuickToast(`✓ Sub-items inside "${found.item.title}" re-enabled`);
+    }
+    renderBlockDraftChecklist();
+}
 function toggleDraftChecklistDiscipline(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found) return;
-    found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    if (hasSubItems(found.item)) {
+        found.item.parentCountInDiscipline = !(found.item.parentCountInDiscipline === true);
+    } else {
+        found.item.countInDiscipline = (found.item.countInDiscipline === false) ? true : false;
+    }
     renderBlockDraftChecklist();
 }
 
@@ -3605,14 +3788,19 @@ function openChecklistEntryBox(editItemId = null, parentId = null) {
         const found = findItemInTree(currentBlockDraftChecklist, editItemId);
         if (found) {
             const item = found.item;
+            const isParent = hasSubItems(item);
             editingDraftChecklistId = editItemId;
             clearBlockChecklistParentTarget();
             titleInp.value = item.title || '';
             descInp.value = item.description || '';
             if (kindSel) kindSel.value = getItemKind(item);
             if (weightInp) weightInp.value = String(getItemWeight(item));
-            if (discToggle) discToggle.checked = (item.countInDiscipline !== false);
-            updateBlockChkScoreVisibility(hasSubItems(item));
+            if (discToggle) {
+                discToggle.checked = isParent
+                    ? (item.parentCountInDiscipline === true)
+                    : (item.countInDiscipline !== false);
+            }
+            updateBlockChkScoreVisibility(isParent);
             saveBtn.innerText = 'Update Entry ✓';
         }
     } else {
@@ -3677,11 +3865,13 @@ function saveDraftChecklistItem() {
         if (found) {
             found.item.title = title;
             found.item.description = description;
-            if (!hasSubItems(found.item)) {
+            found.item.weight = weight;
+            if (hasSubItems(found.item)) {
+                found.item.parentCountInDiscipline = countInDiscipline;
+            } else {
                 found.item.kind = kind;
-                found.item.weight = weight;
+                found.item.countInDiscipline = countInDiscipline;
             }
-            found.item.countInDiscipline = countInDiscipline;
         }
     } else {
         const newNode = {
@@ -3691,6 +3881,7 @@ function saveDraftChecklistItem() {
             kind,
             weight,
             countInDiscipline,
+            parentCountInDiscipline: false,
             createdAt: getLocalDateKey(),
             completedDates: [],
             slippedDates: [],
@@ -3966,7 +4157,7 @@ function toggleChecklistItemToday(tplId, blockId, chkId, dateKey) {
 }
 
 function jumpToEditChecklistItem(tplId, blockId, chkId) {
-    switchTab('templates');
+    switchTab(getPanelCurrentTab('panel-schedule-templates'));
     editBlock(tplId, blockId, chkId);
 }
 
@@ -4089,7 +4280,7 @@ function handleTemplateDetailBackdropClick(event) {
 
 function editBlockFromTemplateModal(tplId, blockId) {
     closeTemplateDetailModal();
-    switchTab('templates');
+    switchTab(getPanelCurrentTab('panel-schedule-templates'));
     editBlock(tplId, blockId);
 }
 
@@ -4277,9 +4468,98 @@ function animateSortableSwap(container, mutateDomFn) {
     });
 }
 
-function applyNewSortableOrder(containerId, orderedIds) {
+function applyNewSortableOrder(containerId, orderedIds, containerEl = null) {
     if (!orderedIds || orderedIds.length === 0) return;
 
+    // 1. Nested Sub-Checklist Reordering (Any Depth across all 4 layers & draft builders)
+    if (containerEl && containerEl.dataset && containerEl.dataset.subLayer) {
+        const subLayer = containerEl.dataset.subLayer;
+        const refA = containerEl.dataset.refA || '';
+        const refB = containerEl.dataset.refB || '';
+        const parentId = containerEl.dataset.parentId || '';
+
+        if (subLayer === 'draft:block' && parentId) {
+            const found = findItemInTree(currentBlockDraftChecklist, parentId);
+            if (found && Array.isArray(found.item.subItems)) {
+                found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                renderBlockDraftChecklist();
+            }
+            return;
+        }
+
+        if (subLayer === 'draft:pack' && parentId) {
+            const found = findItemInTree(currentPackDraftItems, parentId);
+            if (found && Array.isArray(found.item.subItems)) {
+                found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                renderPackDraftItems();
+            }
+            return;
+        }
+
+        if (subLayer === 'draft:task' && parentId) {
+            const found = findItemInTree(currentTaskDraftSubItems, parentId);
+            if (found && Array.isArray(found.item.subItems)) {
+                found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                renderTaskDraftSubItems();
+            }
+            return;
+        }
+
+        if (subLayer === 'action_task') {
+            const task = (appData.tasksQueue || []).find(t => t.id === refA);
+            if (!task || !Array.isArray(task.subItems)) return;
+            if (!parentId) {
+                task.subItems = reorderArrayBySubsetIds(task.subItems, orderedIds);
+            } else {
+                const found = findItemInTree(task.subItems, parentId);
+                if (found && Array.isArray(found.item.subItems)) {
+                    found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                }
+            }
+            saveData();
+            return;
+        }
+
+        if (subLayer === 'adhoc') {
+            ensureChecklistCollections(appData);
+            const list = appData.adHocChecklists[refA];
+            if (!Array.isArray(list)) return;
+            if (!parentId) {
+                appData.adHocChecklists[refA] = reorderArrayBySubsetIds(list, orderedIds);
+            } else {
+                const found = findItemInTree(list, parentId);
+                if (found && Array.isArray(found.item.subItems)) {
+                    found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                }
+            }
+            saveData();
+            return;
+        }
+
+        if (subLayer === 'pack' && parentId) {
+            ensureChecklistCollections(appData);
+            const pack = appData.checklistPacks.find(p => p.id === refA);
+            const found = pack ? findItemInTree(pack.items || [], parentId) : null;
+            if (found && Array.isArray(found.item.subItems)) {
+                found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                saveData();
+            }
+            return;
+        }
+
+        if (subLayer === 'template' && parentId) {
+            const tpl = appData.templates.find(t => t.id === refA);
+            const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+            const found = block ? findItemInTree(block.checklist || [], parentId) : null;
+            if (found && Array.isArray(found.item.subItems)) {
+                found.item.subItems = reorderArrayBySubsetIds(found.item.subItems, orderedIds);
+                saveData();
+            }
+            return;
+        }
+    }
+
+    // 2. Top-Level Sortable Containers
     if (containerId === 'categoryListContainer' || containerId === 'categoryBreakdownList') {
         appData.categories = reorderArrayBySubsetIds(appData.categories, orderedIds);
         saveData();
@@ -4378,8 +4658,12 @@ function applyNewSortableOrder(containerId, orderedIds) {
         item.style.pointerEvents = '';
 
         if (!elemBelow) return;
-        const targetItem = elemBelow.closest('.sortable-item');
-        if (!targetItem || targetItem === item || targetItem.parentElement !== container) return;
+        // Walk up to find the direct sibling .sortable-item inside the same container (safe for expanded sub-trees)
+        let targetItem = elemBelow.closest('.sortable-item');
+        while (targetItem && targetItem.parentElement !== container) {
+            targetItem = targetItem.parentElement ? targetItem.parentElement.closest('.sortable-item') : null;
+        }
+        if (!targetItem || targetItem === item) return;
 
         const siblings = Array.from(container.querySelectorAll(':scope > .sortable-item'));
         const dragIndex = siblings.indexOf(item);
@@ -4414,7 +4698,7 @@ function applyNewSortableOrder(containerId, orderedIds) {
 
         if (newOrderedIds.join(',') !== initialOrder) {
             triggerHaptic([12, 30, 16]);
-            applyNewSortableOrder(container.id, newOrderedIds);
+            applyNewSortableOrder(container.id, newOrderedIds, container);
         }
     }
 
@@ -4737,7 +5021,289 @@ function applyPushChecklistToTargets() {
     closePushChecklistModal();
     showQuickToast(`✅ Updated checklist in ${updatedCount} block(s)`);
 }
+// ==========================================================================
+// V13: CUSTOMIZABLE PANEL LAYOUT (DRAG TO REORDER & DROP ONTO NAVBAR TABS)
+// ==========================================================================
 
+const TAB_LABELS_MAP = {
+    dashboard: 'Today',
+    calendar: 'Calendar',
+    tasks: 'Tasks',
+    templates: 'Setup'
+};
+
+function ensurePanelDragBar(panelEl, panelId, currentTabId) {
+    if (!panelEl || !PANEL_REGISTRY[panelId]) return;
+    let bar = panelEl.querySelector(':scope > .layout-drag-bar');
+    if (!bar) {
+        bar = document.createElement('div');
+        bar.className = 'layout-drag-bar';
+        panelEl.insertBefore(bar, panelEl.firstChild);
+    }
+
+    const optionsHtml = TAB_ORDER.map(tid =>
+        `<option value="${tid}" ${tid === currentTabId ? 'selected' : ''}>Tab: ${TAB_LABELS_MAP[tid]}</option>`
+    ).join('');
+
+    bar.innerHTML = `
+        <div style="display:flex; align-items:center; gap:0.65rem; min-width:0; flex:1;">
+            <span class="layout-panel-handle" title="Drag to reorder or drop onto any Navbar tab">⋮⋮</span>
+            <span class="layout-panel-title">${escapeHtml(PANEL_REGISTRY[panelId].label)}</span>
+        </div>
+        <select class="layout-tab-select" aria-label="Move panel to tab" onchange="movePanelToTab('${panelId}', this.value)">
+            ${optionsHtml}
+        </select>
+    `;
+}
+
+function applyPanelLayoutToDom() {
+    const layout = getNormalizedPanelLayout();
+
+    TAB_ORDER.forEach(tabId => {
+        const sec = document.getElementById(`tab-${tabId}`);
+        if (!sec) return;
+
+        // Clean any old empty-tab placeholder
+        const oldEmpty = sec.querySelector(':scope > .layout-empty-tab-drop');
+        if (oldEmpty) oldEmpty.remove();
+
+        // Keep Tasks subtab bar pinned at top of tab-tasks
+        const subtabBar = (tabId === 'tasks') ? document.getElementById('tasksSubtabBar') : null;
+        if (subtabBar && subtabBar.parentElement === sec) {
+            sec.insertBefore(subtabBar, sec.firstChild);
+        }
+
+        const panelIds = layout[tabId] || [];
+        panelIds.forEach(pid => {
+            const el = document.querySelector(`[data-panel-id="${pid}"]`);
+            if (!el) return;
+            ensurePanelDragBar(el, pid, tabId);
+            sec.appendChild(el);
+        });
+
+        if (isLayoutMode && panelIds.length === 0) {
+            const placeholder = document.createElement('div');
+            placeholder.className = 'layout-empty-tab-drop';
+            placeholder.innerText = `No panels in ${TAB_LABELS_MAP[tabId]} — drag a panel onto the "${TAB_LABELS_MAP[tabId]}" navbar button or use its Tab dropdown to place one here.`;
+            sec.appendChild(placeholder);
+        }
+    });
+
+    // Keep Tasks subtab visibility synced depending on whether both panels remain in tab-tasks
+    const bothInTasksTab = layout.tasks.includes('panel-action-tasks') && layout.tasks.includes('panel-checklist-packs');
+    const subtabBar = document.getElementById('tasksSubtabBar');
+    const actionPanel = document.getElementById('tasksSubtab-action');
+    const packsPanel = document.getElementById('tasksSubtab-packs');
+
+    if (bothInTasksTab && !isLayoutMode) {
+        if (subtabBar) subtabBar.classList.remove('hidden');
+        if (actionPanel) actionPanel.classList.toggle('hidden', activeTasksSubtab !== 'action');
+        if (packsPanel) packsPanel.classList.toggle('hidden', activeTasksSubtab !== 'packs');
+    } else {
+        if (subtabBar) subtabBar.classList.add('hidden');
+        if (actionPanel) actionPanel.classList.remove('hidden');
+        if (packsPanel) packsPanel.classList.remove('hidden');
+    }
+}
+
+function toggleLayoutMode(forceState = null) {
+    isLayoutMode = (forceState === null) ? !isLayoutMode : Boolean(forceState);
+    document.body.classList.toggle('is-layout-mode', isLayoutMode);
+
+    const btn = document.getElementById('layoutModeToggleBtn');
+    const banner = document.getElementById('layoutModeBanner');
+    if (btn) {
+        btn.classList.toggle('is-layout-active', isLayoutMode);
+        btn.innerText = isLayoutMode ? '✓ Done Layout' : '🧩 Layout';
+    }
+    if (banner) {
+        banner.classList.toggle('hidden', !isLayoutMode);
+    }
+
+    applyPanelLayoutToDom();
+    if (!isLayoutMode && isPanelCurrentlyVisible('panel-calendar')) {
+        renderCalendarMatrix();
+    }
+}
+
+function movePanelToTab(panelId, targetTabId) {
+    if (!PANEL_REGISTRY[panelId] || !TAB_ORDER.includes(targetTabId)) return;
+    const layout = getNormalizedPanelLayout();
+
+    TAB_ORDER.forEach(t => {
+        layout[t] = layout[t].filter(id => id !== panelId);
+    });
+    layout[targetTabId].push(panelId);
+
+    appData.panelLayout = layout;
+    saveData();
+    showQuickToast(`🧩 Moved "${PANEL_REGISTRY[panelId].label}" to ${TAB_LABELS_MAP[targetTabId]}`);
+}
+
+function resetPanelLayout() {
+    if (!confirm('Reset all panels back to their default tabs and order?')) return;
+    appData.panelLayout = null;
+    saveData();
+    showQuickToast('↺ Panel layout reset to default');
+}
+
+(function initPanelLayoutDragEngine() {
+    let dragState = null;
+
+    function animatePanelSwap(container, mutateDomFn) {
+        const items = Array.from(container.querySelectorAll(':scope > .layout-panel'));
+        const firstRects = new Map(items.map(el => [el, el.getBoundingClientRect()]));
+        mutateDomFn();
+        items.forEach(el => {
+            const first = firstRects.get(el);
+            const last = el.getBoundingClientRect();
+            const dy = first.top - last.top;
+            if (Math.abs(dy) > 1) {
+                el.style.transition = 'none';
+                el.style.transform = `translateY(${dy}px)`;
+                void el.offsetHeight;
+                el.style.transition = 'transform 200ms cubic-bezier(0.2, 0, 0, 1)';
+                el.style.transform = '';
+            }
+        });
+    }
+
+    document.addEventListener('pointerdown', e => {
+        if (!isLayoutMode) return;
+        const handle = e.target.closest('.layout-panel-handle');
+        if (!handle) return;
+
+        const panelEl = handle.closest('.layout-panel');
+        const sectionEl = panelEl ? panelEl.closest('.tab-section') : null;
+        if (!panelEl || !sectionEl) return;
+
+        const panelId = panelEl.dataset.panelId;
+        if (!panelId) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+
+        panelEl.classList.add('is-panel-dragging');
+        triggerHaptic(18);
+
+        document.querySelectorAll('.nav-btn[data-tab-target]').forEach(b => b.classList.add('is-drop-zone'));
+
+        const ghost = document.createElement('div');
+        ghost.className = 'layout-drag-ghost';
+        ghost.innerText = PANEL_REGISTRY[panelId] ? PANEL_REGISTRY[panelId].label : panelId;
+        ghost.style.left = `${e.clientX}px`;
+        ghost.style.top = `${e.clientY}px`;
+        document.body.appendChild(ghost);
+
+        dragState = {
+            pointerId: e.pointerId,
+            panelId,
+            panelEl,
+            sectionEl,
+            ghost,
+            hoverTabId: null,
+            lastSwapTime: 0,
+            initialOrder: Array.from(sectionEl.querySelectorAll(':scope > .layout-panel')).map(el => el.dataset.panelId).join(',')
+        };
+    });
+
+    document.addEventListener('pointermove', e => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        e.preventDefault();
+
+        const { panelId, panelEl, sectionEl, ghost } = dragState;
+        ghost.style.left = `${e.clientX}px`;
+        ghost.style.top = `${e.clientY}px`;
+
+        // Hit-test Navbar tab buttons for cross-tab drop
+        let matchedTab = null;
+        document.querySelectorAll('.nav-btn[data-tab-target]').forEach(btn => {
+            const rect = btn.getBoundingClientRect();
+            const hit = e.clientX >= rect.left - 4 && e.clientX <= rect.right + 4
+                && e.clientY >= rect.top - 10 && e.clientY <= rect.bottom + 10;
+            btn.classList.toggle('is-drop-target', hit);
+            if (hit) matchedTab = btn.dataset.tabTarget;
+        });
+
+        dragState.hoverTabId = matchedTab;
+        const baseLabel = PANEL_REGISTRY[panelId] ? PANEL_REGISTRY[panelId].label : panelId;
+
+        if (matchedTab && matchedTab !== activeTabId) {
+            ghost.innerText = `Drop into ${TAB_LABELS_MAP[matchedTab]} ➔`;
+            return;
+        }
+        ghost.innerText = baseLabel;
+
+        // Auto-scroll viewport near edges
+        if (e.clientY < 70) window.scrollBy(0, -10);
+        else if (window.innerHeight - e.clientY < 60) window.scrollBy(0, 10);
+
+        const now = Date.now();
+        if (now - dragState.lastSwapTime < 110) return;
+
+        // Reorder within active tab by comparing pointer Y against sibling midpoints
+        const siblings = Array.from(sectionEl.querySelectorAll(':scope > .layout-panel'));
+        const dragIdx = siblings.indexOf(panelEl);
+        if (dragIdx === -1) return;
+
+        for (let i = 0; i < siblings.length; i++) {
+            if (i === dragIdx) continue;
+            const sib = siblings[i];
+            const rect = sib.getBoundingClientRect();
+            const midY = rect.top + rect.height / 2;
+
+            if (dragIdx < i && e.clientY > midY) {
+                animatePanelSwap(sectionEl, () => sectionEl.insertBefore(panelEl, sib.nextSibling));
+                dragState.lastSwapTime = now;
+                triggerHaptic(10);
+                break;
+            } else if (dragIdx > i && e.clientY < midY) {
+                animatePanelSwap(sectionEl, () => sectionEl.insertBefore(panelEl, sib));
+                dragState.lastSwapTime = now;
+                triggerHaptic(10);
+                break;
+            }
+        }
+    });
+
+    function finishPanelDrag(e) {
+        if (!dragState || (e && e.pointerId !== undefined && e.pointerId !== dragState.pointerId)) return;
+        const { panelId, panelEl, sectionEl, ghost, hoverTabId, initialOrder } = dragState;
+        dragState = null;
+
+        panelEl.classList.remove('is-panel-dragging');
+        panelEl.style.transform = '';
+        panelEl.style.transition = '';
+        if (ghost && ghost.parentElement) ghost.remove();
+
+        document.querySelectorAll('.nav-btn[data-tab-target]').forEach(btn => {
+            btn.classList.remove('is-drop-zone', 'is-drop-target');
+        });
+
+        if (hoverTabId && hoverTabId !== activeTabId) {
+            triggerHaptic([14, 28, 16]);
+            movePanelToTab(panelId, hoverTabId);
+            return;
+        }
+
+        const newOrderIds = Array.from(sectionEl.querySelectorAll(':scope > .layout-panel'))
+            .map(el => el.dataset.panelId)
+            .filter(Boolean);
+
+        if (newOrderIds.join(',') !== initialOrder) {
+            triggerHaptic([12, 30, 16]);
+            const layout = getNormalizedPanelLayout();
+            layout[activeTabId] = newOrderIds;
+            appData.panelLayout = layout;
+            saveData();
+            showQuickToast('✅ Panel order saved');
+        }
+    }
+
+    document.addEventListener('pointerup', finishPanelDrag);
+    document.addEventListener('pointercancel', finishPanelDrag);
+})();
 // ==========================================================================
 // DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
 // ==========================================================================

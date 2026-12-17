@@ -29,7 +29,7 @@ function renderTreeRollupPillHtml(evalNode) {
         : (evalNode.isPartial ? 'is-partial' : '');
 
     let wtText = '';
-    if (evalNode.doLeavesCount > 0) {
+    if (evalNode.displayWeight > 0) {
         const earned = Number(evalNode.earnedDisplayWeight.toFixed(1));
         const total = Number(evalNode.displayWeight.toFixed(1));
         wtText = ` · ${earned}/${total}x`;
@@ -39,7 +39,7 @@ function renderTreeRollupPillHtml(evalNode) {
     }
 
     const donePrefix = (evalNode.isDone && !evalNode.isSlipped) ? '✓ ' : '';
-    return `<span class="tree-rollup-pill ${statusClass}" title="Sub-checklists completed & rolled-up leaf discipline weight">${donePrefix}${evalNode.doneLeaves}/${evalNode.totalLeaves}${wtText}</span>`;
+    return `<span class="tree-rollup-pill ${statusClass}" title="Sub-checklists completed & active discipline weight">${donePrefix}${evalNode.doneLeaves}/${evalNode.totalLeaves}${wtText}</span>`;
 }
 
 // ==========================================================================
@@ -88,6 +88,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         showAdHocDiscToggle = false,
         showIgnoreDay = (layer === 'pack' || layer === 'template'),
         sortableRoots = false,
+        sortableChildren = true,
         modalEditMode = false,
         inheritedSchedule = null
     } = opts;
@@ -97,6 +98,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
     return visibleNodes.map((ev, idx) => {
         const item = ev.item;
         const isRootSortable = sortableRoots && depth === 0;
+        const isNodeSortable = isRootSortable || (sortableChildren && depth > 0);
         const depthTagHtml = depth >= 3
             ? `<span class="tree-depth-tag" title="Nesting depth level ${depth + 1}">L${depth + 1}</span>`
             : '';
@@ -116,7 +118,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
             streakHtml = renderStreakPillHtml(st, ev.isLeaf ? ev.kind : 'parent', ev.weight);
         }
 
-        const dragHandleHtml = isRootSortable
+        const dragHandleHtml = isNodeSortable
             ? `<span class="drag-handle" title="Drag to reorder" style="margin-top:0.05rem;">⋮⋮</span>`
             : '';
         const indexHtml = isRootSortable
@@ -157,14 +159,24 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
             }
         }
 
-        const adHocIsCounted = item.countInDiscipline !== false;
-        const adHocMultLabel = ev.isLeaf
-            ? formatWeightBadge(ev.weight)
-            : `${Number(ev.totalLeafWeightAll.toFixed(2))}x`;
-        const adHocHeavyClass = (ev.isLeaf && ev.weight >= 10) ? 'is-heavy' : '';
-        const adHocDiscBtnHtml = (layer === 'adhoc' && showAdHocDiscToggle)
-            ? `<button type="button" onclick="toggleAdHocItemDiscipline('${refA}', '${item.id}')" class="discipline-toggle-pill ${adHocIsCounted ? '' : 'is-off'} ${adHocHeavyClass}" title="${adHocIsCounted ? `Counted in Discipline (${adHocMultLabel}) — tap to exclude` : `Excluded from Discipline (${adHocMultLabel}) — tap to include`}">${adHocIsCounted ? adHocMultLabel : `○ ${adHocMultLabel}`}</button>`
-            : '';
+        // Quick Check inline multiplier toggle (toggles parentCountInDiscipline on parents, countInDiscipline on leaves)
+        let adHocDiscBtnHtml = '';
+        let adHocMuteSubsBtnHtml = '';
+        if (layer === 'adhoc' && showAdHocDiscToggle) {
+            const isCountedNow = ev.isLeaf ? (item.countInDiscipline !== false) : (item.parentCountInDiscipline === true);
+            const wtVal = getItemWeight(item);
+            const multLabel = formatWeightBadge(wtVal);
+            const heavyClass = wtVal >= 10 ? 'is-heavy' : '';
+            const tip = ev.isLeaf
+                ? (isCountedNow ? `Counted in Discipline (${multLabel}) — tap to exclude` : `Excluded from Discipline (${multLabel}) — tap to include`)
+                : (isCountedNow ? `Parent itself counted (${multLabel}) — tap to turn OFF` : `Parent not counted (${multLabel}) — tap to also count parent`);
+            adHocDiscBtnHtml = `<button type="button" onclick="toggleAdHocItemDiscipline('${refA}', '${item.id}')" class="discipline-toggle-pill ${isCountedNow ? '' : 'is-off'} ${heavyClass}" title="${tip}">${isCountedNow ? multLabel : `○ ${multLabel}`}</button>`;
+
+            if (!ev.isLeaf) {
+                const anySubScored = hasAnyScoredDescendantLeaf(item);
+                adHocMuteSubsBtnHtml = `<button type="button" onclick="toggleAdHocSubItemsScore('${refA}', '${item.id}')" class="btn-sub-mute" title="${anySubScored ? 'Count only this parent (parent ON, mute all sub-items)' : 'Restore sub-item scoring (sub-items ON, parent OFF)'}">${anySubScored ? '⊘ Subs' : '✓ Subs'}</button>`;
+            }
+        }
 
         // --- BRANCH A: PARENT NODE (HAS ACTIVE SUB-CHECKLISTS) ---
         if (!ev.isLeaf) {
@@ -186,9 +198,14 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                 ? `<span class="avoid-badge is-slipped">⚠️ ${ev.avoidSlippedCount} slip</span>`
                 : '';
 
+            const parentBonusHtml = (ev.parentSelfCounted && !(layer === 'adhoc' && showAdHocDiscToggle))
+                ? `<span class="parent-bonus-pill" title="Parent itself adds ${formatWeightBadge(ev.parentSelfWeight)} when all sub-items complete">+${formatWeightBadge(ev.parentSelfWeight)}</span>`
+                : '';
+
             const nextEffSchedule = (layer === 'pack') ? getEffectiveItemSchedule(item, baseSchedule) : null;
             const childrenHtml = isExpanded
-                ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
+                ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}"
+                        data-sub-layer="${layer}" data-ref-a="${refA}" data-ref-b="${refB}" data-parent-id="${item.id}">
                         ${renderLiveChecklistTreeHtml(ev.children, {
                             ...opts,
                             sortableRoots: false,
@@ -198,7 +215,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                 : '';
 
             return `
-                <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+                <div class="checklist-tree-node ${isNodeSortable ? 'sortable-item' : ''}" ${isNodeSortable ? `data-id="${item.id}"` : ''}>
                     <div class="${rowClasses}">
                         <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
                             ${dragHandleHtml}
@@ -213,6 +230,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                                     ${depthTagHtml}
                                     <span class="checklist-item-title">${indexHtml}${escapeHtml(item.title)}</span>
                                     ${renderTreeRollupPillHtml(ev)}
+                                    ${parentBonusHtml}
                                     ${slipPillHtml}
                                     ${streakHtml}
                                     ${customSchBadge}
@@ -224,6 +242,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                         <div class="btn-row" style="flex-shrink:0;">
                             ${ignoreBtnHtml}
                             ${addSubBtnHtml}
+                            ${adHocMuteSubsBtnHtml}
                             ${adHocDiscBtnHtml}
                             ${editBtnHtml}
                             ${deleteBtnHtml}
@@ -234,7 +253,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
             `;
         }
 
-        // --- BRANCH B: LEAF NODE (CARRIES DISCIPLINE SCORE) ---
+        // --- BRANCH B: LEAF NODE ---
         const weightHtml = (layer === 'adhoc' && showAdHocDiscToggle) ? '' : renderWeightPillHtml(ev.weight);
 
         if (ev.kind === 'avoid') {
@@ -243,7 +262,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
                 : ((item.slipNotes && item.slipNotes[dateStr]) ? item.slipNotes[dateStr] : '');
 
             return `
-                <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+                <div class="checklist-tree-node ${isNodeSortable ? 'sortable-item' : ''}" ${isNodeSortable ? `data-id="${item.id}"` : ''}>
                     <div class="checklist-item-row ${ev.isSlipped ? 'is-avoid-slipped' : 'is-avoid-clean'}">
                         <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
                             ${dragHandleHtml}
@@ -279,7 +298,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
 
         // Standard ✅ Do Leaf Node
         return `
-            <div class="checklist-tree-node ${isRootSortable ? 'sortable-item' : ''}" ${isRootSortable ? `data-id="${item.id}"` : ''}>
+            <div class="checklist-tree-node ${isNodeSortable ? 'sortable-item' : ''}" ${isNodeSortable ? `data-id="${item.id}"` : ''}>
                 <div class="checklist-item-row ${ev.isDone ? 'is-done' : ''}">
                     <div style="display:flex; align-items:flex-start; gap:0.45rem; min-width:0; flex:1;">
                         ${dragHandleHtml}
@@ -312,7 +331,6 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         `;
     }).join('');
 }
-
 // Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
 // Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
 function renderDraftChecklistTreeHtml(items, config, depth = 0) {
@@ -320,26 +338,36 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
     const {
         onAddSub,
         onToggleDisc,
+        onMuteSubs,
         onEdit,
         onDelete,
         showSchedule = false,
-        scopeKey = 'draft'
+        scopeKey = 'draft',
+        draftLayer = scopeKey
     } = config;
 
     return items.map((item, idx) => {
         const isParent = hasSubItems(item);
         const isRoot = depth === 0;
-        const isCounted = item.countInDiscipline !== false;
         const depthTagHtml = depth >= 3 ? `<span class="tree-depth-tag">L${depth + 1}</span>` : '';
 
+        const selfWeight = getItemWeight(item);
+        const multLabel = formatWeightBadge(selfWeight);
+        const heavyClass = selfWeight >= 10 ? 'is-heavy' : '';
+        const isScored = isParent ? (item.parentCountInDiscipline === true) : (item.countInDiscipline !== false);
+
         let scoreBadgesHtml = '';
-        let multLabel = formatWeightBadge(getItemWeight(item));
-        let heavyClass = (!isParent && getItemWeight(item) >= 10) ? 'is-heavy' : '';
+        let muteSubsBtnHtml = '';
 
         if (isParent) {
-            const ev = evaluateChecklistTreeNode(item, { mode: 'boolean', parentCounted: isCounted });
-            multLabel = `${Number(ev.totalLeafWeightAll.toFixed(2))}x`;
-            scoreBadgesHtml = `<span class="tree-rollup-pill" title="Parent container — leaf sub-checklists carry the discipline score">↳ ${ev.totalLeaves} sub</span>`;
+            const ev = evaluateChecklistTreeNode(item, { mode: 'boolean' });
+            const wtText = ev.doTotalWeight > 0 ? ` · ${Number(ev.doTotalWeight.toFixed(1))}x` : '';
+            scoreBadgesHtml = `<span class="tree-rollup-pill" title="Sub-items count & total active discipline weight">↳ ${ev.totalLeaves} sub${wtText}</span>`;
+
+            if (onMuteSubs) {
+                const anySubScored = hasAnyScoredDescendantLeaf(item);
+                muteSubsBtnHtml = `<button type="button" onclick="${onMuteSubs}('${item.id}')" class="btn-sub-mute" title="${anySubScored ? 'Count only this parent (turn parent ON & mute all sub-items)' : 'Restore sub-item scoring (turn sub-items ON & parent OFF)'}">${anySubScored ? '⊘ Subs' : '✓ Subs'}</button>`;
+            }
         } else {
             const kind = getItemKind(item);
             scoreBadgesHtml = kind === 'avoid' ? `<span class="avoid-badge">🛡️ Avoid</span>` : '';
@@ -355,16 +383,21 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
             : '';
 
         const childrenHtml = (isParent && isExpanded)
-            ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}">
+            ? `<div class="sub-tree-children ${getSubTreeDepthClass(depth)}" data-sub-layer="${draftLayer}" data-parent-id="${item.id}">
                     ${renderDraftChecklistTreeHtml(item.subItems, config, depth + 1)}
                </div>`
             : '';
 
+        const discTip = isParent
+            ? (isScored ? `Parent itself counted (${multLabel}) — click to turn OFF` : `Parent OFF by default (${multLabel}) — click to also count parent`)
+            : (isScored ? `Counted in Discipline (${multLabel}) — click to exclude` : `Excluded from Discipline (${multLabel}) — click to include`);
+
         return `
-            <div class="checklist-tree-node ${isRoot ? 'sortable-item' : ''}" ${isRoot ? `data-id="${item.id}"` : ''}>
+            <div class="checklist-tree-node sortable-item" data-id="${item.id}">
                 <div class="template-block-row ${isParent ? 'is-parent-node' : ''}">
                     <div style="display:flex; align-items:center; gap:0.45rem; min-width:0; flex:1;">
-                        ${isRoot ? '<span class="drag-handle" title="Drag to reorder">⋮⋮</span>' : '<span style="color:var(--accent-cyan); font-size:0.78rem; font-weight:800;">↳</span>'}
+                        <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+                        ${!isRoot ? '<span style="color:var(--accent-cyan); font-size:0.78rem; font-weight:800;">↳</span>' : ''}
                         ${chevronHtml}
                         <div style="min-width:0;">
                             <div style="display:flex; align-items:center; gap:0.38rem; flex-wrap:wrap; font-weight:700; color:#fff; font-size:0.82rem;">
@@ -378,8 +411,9 @@ function renderDraftChecklistTreeHtml(items, config, depth = 0) {
                     </div>
                     <div class="btn-row">
                         <button type="button" onclick="${onAddSub}('${item.id}')" class="btn-sub-add" title="Add sub-checklist inside this item">+ Sub</button>
-                        <button type="button" onclick="${onToggleDisc}('${item.id}')" class="discipline-toggle-pill ${isCounted ? '' : 'is-off'} ${heavyClass}" title="${isCounted ? `Counted in Discipline (${multLabel}) — click to exclude` : `Excluded from Discipline (${multLabel}) — click to include`}">
-                            ${isCounted ? multLabel : `○ ${multLabel}`}
+                        ${muteSubsBtnHtml}
+                        <button type="button" onclick="${onToggleDisc}('${item.id}')" class="discipline-toggle-pill ${isScored ? '' : 'is-off'} ${heavyClass}" title="${discTip}">
+                            ${isScored ? multLabel : `○ ${multLabel}`}
                         </button>
                         <button type="button" onclick="${onEdit}('${item.id}')" class="btn btn-secondary btn-sm">Edit</button>
                         <button type="button" onclick="${onDelete}('${item.id}')" class="btn-icon-delete">✕</button>
@@ -405,12 +439,19 @@ function renderReadonlyChecklistTreeHtml(items, opts = {}, depth = 0) {
             : '';
 
         let badgesHtml = '';
+        let showNotScored = false;
         if (isParent) {
-            const ev = evaluateChecklistTreeNode(it, { mode: 'boolean', parentCounted: it.countInDiscipline !== false });
-            badgesHtml = `<span class="tree-rollup-pill">↳ ${ev.totalLeaves} sub · ${Number(ev.totalLeafWeightAll.toFixed(1))}x</span>`;
+            const ev = evaluateChecklistTreeNode(it, { mode: 'boolean' });
+            const wtText = ev.doTotalWeight > 0 ? ` · ${Number(ev.doTotalWeight.toFixed(1))}x` : '';
+            const parentBonus = it.parentCountInDiscipline === true
+                ? `<span class="parent-bonus-pill" title="Parent itself adds ${formatWeightBadge(getItemWeight(it))}">+${formatWeightBadge(getItemWeight(it))}</span>`
+                : '';
+            badgesHtml = `<span class="tree-rollup-pill">↳ ${ev.totalLeaves} sub${wtText}</span>${parentBonus}`;
+            showNotScored = !ev.counted;
         } else {
             const kind = getItemKind(it);
             badgesHtml = `${kind === 'avoid' ? '<span class="avoid-badge">🛡️ Avoid</span>' : ''}${renderWeightPillHtml(getItemWeight(it))}`;
+            showNotScored = it.countInDiscipline === false;
         }
 
         let streakHtml = '';
@@ -437,7 +478,7 @@ function renderReadonlyChecklistTreeHtml(items, opts = {}, depth = 0) {
                             ${badgesHtml}
                             ${customSchBadge}
                             ${streakHtml}
-                            ${it.countInDiscipline === false ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
+                            ${showNotScored ? '<span class="discipline-excluded-badge">○ Not Scored</span>' : ''}
                         </div>
                         ${it.description ? `<div class="desc-multiline" style="font-size:0.74rem; color:var(--text-secondary); margin-left:1.25rem;">${escapeHtml(it.description)}</div>` : ''}
                     </div>
@@ -454,6 +495,10 @@ function renderReadonlyChecklistTreeHtml(items, opts = {}, depth = 0) {
 
 function renderApp() {
     ensureChecklistCollections(appData);
+    if (typeof applyPanelLayoutToDom === 'function') {
+        applyPanelLayoutToDom();
+    }
+
     const metrics = calculateMetrics();
 
     if (appData.tenure.start && appData.tenure.end) {
@@ -498,9 +543,8 @@ function renderApp() {
     renderChecklistPacksList();
     renderTodayChecklists();
 
-    // Keep Calendar live when Calendar tab is visible
-    const calendarTab = document.getElementById('tab-calendar');
-    if (calendarTab && !calendarTab.classList.contains('hidden')) {
+    // Keep Calendar live whenever the Calendar panel is on the active tab
+    if (isPanelCurrentlyVisible('panel-calendar')) {
         renderCalendarMatrix();
     }
 
@@ -1177,7 +1221,7 @@ function renderTaskDraftSubItems() {
         : [];
 
     const hasDraftSubs = items.length > 0;
-    if (weightWrap) weightWrap.style.opacity = hasDraftSubs ? '0.45' : '1';
+    if (weightWrap) weightWrap.style.opacity = '1';
     if (hintEl) hintEl.classList.toggle('hidden', !hasDraftSubs);
 
     if (!hasDraftSubs) {
@@ -1188,10 +1232,12 @@ function renderTaskDraftSubItems() {
     container.innerHTML = renderDraftChecklistTreeHtml(items, {
         onAddSub: 'openTaskSubItemEntryBoxForParent',
         onToggleDisc: 'toggleDraftTaskSubItemDiscipline',
+        onMuteSubs: 'toggleDraftTaskSubItemsMute',
         onEdit: 'openTaskSubItemEntryBox',
         onDelete: 'deleteDraftTaskSubItem',
         showSchedule: false,
-        scopeKey: 'draft:task'
+        scopeKey: 'draft:task',
+        draftLayer: 'draft:task'
     }, 0);
 }
 
@@ -1356,8 +1402,11 @@ function renderTaskQueueList() {
         const taskEval = taskHasSubs
             ? evaluateChecklistTreeNode(task, { mode: 'boolean', dateStr: todayKey, parentCounted: task.countInDiscipline !== false })
             : null;
+            const parentBonusHtml = (taskHasSubs && taskEval && taskEval.parentSelfCounted)
+            ? `<span class="parent-bonus-pill" title="Parent task itself adds ${formatWeightBadge(taskEval.parentSelfWeight)} when completed">+${formatWeightBadge(taskEval.parentSelfWeight)}</span>`
+            : '';
         const weightOrRollupHtml = taskHasSubs
-            ? renderTreeRollupPillHtml(taskEval)
+            ? `${renderTreeRollupPillHtml(taskEval)}${parentBonusHtml}`
             : renderWeightPillHtml(getItemWeight(task));
 
         const scopeKey = `queue:task:${task.id}`;
@@ -1366,7 +1415,7 @@ function renderTaskQueueList() {
         let subTreeHtml = '';
         if (taskHasSubs && isTaskExpanded) {
             subTreeHtml = `
-                <div class="task-sublist-wrap">
+                <div class="task-sublist-wrap" data-sub-layer="action_task" data-ref-a="${task.id}" data-ref-b="" data-parent-id="">
                     ${renderLiveChecklistTreeHtml(taskEval.children, {
                         layer: 'action_task',
                         refA: task.id,
@@ -1375,7 +1424,8 @@ function renderTaskQueueList() {
                         scopeKey,
                         showAddSub: true,
                         showEdit: false,
-                        showDelete: true
+                        showDelete: true,
+                        sortableChildren: true
                     }, 1)}
                 </div>
             `;
@@ -1436,10 +1486,12 @@ function renderPackDraftItems() {
     container.innerHTML = renderDraftChecklistTreeHtml(items, {
         onAddSub: 'openPackItemEntryBoxForParent',
         onToggleDisc: 'toggleDraftPackItemDiscipline',
+        onMuteSubs: 'toggleDraftPackSubItemsMute',
         onEdit: 'openPackItemEntryBox',
         onDelete: 'deleteDraftPackItem',
         showSchedule: true,
-        scopeKey: 'draft:pack'
+        scopeKey: 'draft:pack',
+        draftLayer: 'draft:pack'
     }, 0);
 }
 
@@ -2295,7 +2347,7 @@ function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = 
         `;
     }
 
-    const ev = entry.evalNode || evaluateChecklistTreeNode(t, { mode: 'boolean', dateStr, parentCounted: t.countInDiscipline !== false });
+    const ev = entry.evalNode || evaluateChecklistTreeNode(t, { mode: 'boolean', dateStr });
     const scopeKey = `${scopePrefix}:task:${t.id}`;
     const isExpanded = isTreeNodeExpanded(scopeKey, t.id, ev);
     const rowClasses = [
@@ -2311,8 +2363,12 @@ function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = 
                 onchange="toggleActionTaskFromChecklist('${t.id}', '${dateStr}')">`
         : `<span class="avoid-badge ${ev.isSlipped ? 'is-slipped' : ''}" style="margin-top:0.15rem;">${ev.isSlipped ? '⚠️' : '🛡️'}</span>`;
 
+    const parentBonusHtml = ev.parentSelfCounted
+        ? `<span class="parent-bonus-pill" title="Parent task itself adds ${formatWeightBadge(ev.parentSelfWeight)} when completed">+${formatWeightBadge(ev.parentSelfWeight)}</span>`
+        : '';
+
     const childrenHtml = isExpanded
-        ? `<div class="sub-tree-children">
+        ? `<div class="sub-tree-children" data-sub-layer="action_task" data-ref-a="${t.id}" data-ref-b="" data-parent-id="">
                 ${renderLiveChecklistTreeHtml(ev.children, {
                     layer: 'action_task',
                     refA: t.id,
@@ -2321,7 +2377,8 @@ function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = 
                     scopeKey,
                     showAddSub: true,
                     showEdit: false,
-                    showDelete: true
+                    showDelete: true,
+                    sortableChildren: true
                 }, 1)}
            </div>`
         : '';
@@ -2341,6 +2398,7 @@ function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = 
                             <span class="checklist-item-title">${escapeHtml(t.title || t.text)}</span>
                             ${statusPill}
                             ${renderTreeRollupPillHtml(ev)}
+                            ${parentBonusHtml}
                             ${ev.avoidSlippedCount > 0 ? `<span class="avoid-badge is-slipped">⚠️ ${ev.avoidSlippedCount} slip</span>` : ''}
                         </div>
                         ${t.description ? `<div class="checklist-item-desc">${escapeHtml(t.description)}</div>` : ''}
@@ -2470,7 +2528,7 @@ function renderDayInspectorModalContent() {
         ? [...tpl.blocks].sort((a, b) => a.start.localeCompare(b.start))
         : [];
 
-    const allDayChecks = getAllChecklistsForDate(dateStr);
+    const allDayChecks = getAllChecklistsForDate(dateStr).filter(x => !x.isParentScore);
     const doneAll = allDayChecks.filter(x => x.isDone).length;
 
     const chkSection = document.createElement('div');
@@ -3264,10 +3322,12 @@ function renderBlockDraftChecklist() {
         container.innerHTML = renderDraftChecklistTreeHtml(currentBlockDraftChecklist, {
             onAddSub: 'openChecklistEntryBoxForParent',
             onToggleDisc: 'toggleDraftChecklistDiscipline',
+            onMuteSubs: 'toggleDraftBlockSubItemsMute',
             onEdit: 'openChecklistEntryBox',
             onDelete: 'deleteDraftChecklistItem',
             showSchedule: false,
-            scopeKey: 'draft:block'
+            scopeKey: 'draft:block',
+            draftLayer: 'draft:block'
         }, 0);
     } else {
         isBlockDraftChecklistCollapsed = false;
@@ -3334,8 +3394,8 @@ function renderTodayChecklists() {
     const activePacks = getActivePacksForDate(viewDateStr);
     const skippedPacks = getSkippedPacksForDate(viewDateStr);
 
-    // Aggregate leaf-only totals across all 4 layers
-    const allChecks = getAllChecklistsForDate(viewDateStr);
+    // Aggregate leaf checkbox totals across all 4 layers (parent bonus entries score in Discipline without inflating checkbox count)
+    const allChecks = getAllChecklistsForDate(viewDateStr).filter(x => !x.isParentScore);
     const totalItems = allChecks.length;
     const completedItems = allChecks.filter(x => x.isDone).length;
     const slippedCount = allChecks.filter(x => x.isSlipped).length;
@@ -3383,25 +3443,35 @@ function renderTodayChecklists() {
         box.style.borderColor = 'rgba(244, 63, 94, 0.58)';
         box.style.backgroundColor = 'rgba(244, 63, 94, 0.08)';
 
-        const itemsHtml = dueActionTasks
-            .map(entry => renderActionTaskTreeRowHtml(entry, viewDateStr, `today:${viewDateStr}`, true))
-            .join('');
+        const itemsHtml = renderLiveChecklistTreeHtml(adHocEvals, {
+            layer: 'adhoc',
+            refA: viewDateStr,
+            refB: '',
+            dateStr: viewDateStr,
+            scopeKey: `today:adhoc:${viewDateStr}`,
+            showAddSub: true,
+            showEdit: true,
+            showDelete: true,
+            showAdHocDiscToggle: true,
+            sortableRoots: true,
+            sortableChildren: true
+        }, 0);
 
         box.innerHTML = `
             <div class="checklist-cat-header">
                 <div style="min-width:0;">
                     <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
-                        <span class="color-dot" style="background-color: #f43f5e"></span>
-                        <span>🔥 Due &amp; Overdue Action Tasks</span>
-                        <span class="pack-rule-badge">🎯 Auto-Scored</span>
+                        <span class="color-dot" style="background-color: #22d3ee"></span>
+                        <span>⚡ Quick Checks</span>
+                        <span class="pack-rule-badge">On-the-Go</span>
                     </div>
-                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Synced with Tasks tab • Deadlines ≤ ${escapeHtml(viewDateStr)}</div>
+                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Pinned to ${escapeHtml(viewDateStr)}</div>
                 </div>
                 <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
-                    ${doneTaskLeaves}/${totalTaskLeaves}
+                    ${doneAdHocLeaves}/${totalAdHocLeaves}
                 </span>
             </div>
-            <div class="stack-sm">
+            <div class="stack-sm" data-sub-layer="adhoc" data-ref-a="${viewDateStr}" data-ref-b="" data-parent-id="">
                 ${itemsHtml}
             </div>
         `;

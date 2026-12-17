@@ -1,5 +1,5 @@
 /* ==========================================================================
-   TIME LEDGER — CLEAN HIGH-CONTRAST OBSIDIAN UI (V14)
+   TIME LEDGER — CLEAN HIGH-CONTRAST OBSIDIAN UI (V16 FINAL)
    ========================================================================== */
 :root {
     color-scheme: dark;
@@ -1438,10 +1438,7 @@ textarea.form-input {
 .checklist-cat-grid {
     display: grid;
     grid-template-columns: 1fr;
-    max-height: 680px;
-    overflow-y: auto;
     gap: 1rem;
-    -webkit-overflow-scrolling: touch;
 }
 
 @media (min-width: 768px) {
@@ -2092,12 +2089,6 @@ body.modal-open {
 
 .pie-detail-box {
     width: 100%;
-    height: 142px;
-    min-height: 142px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    overflow: hidden;
     border-radius: 0.8rem;
     padding: 0.75rem 0.9rem;
     background: rgba(9, 13, 24, 0.72);
@@ -2113,11 +2104,10 @@ body.modal-open {
 
 .pie-detail-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 0.5rem;
-    min-height: 1.55rem;
-    margin-bottom: 0.45rem;
+    margin-bottom: 0.55rem;
 }
 
 .pie-detail-title {
@@ -2128,15 +2118,7 @@ body.modal-open {
     font-weight: 800;
     color: #ffffff;
     line-height: 1.3;
-    min-width: 0;
-    flex: 1;
-}
-
-.pie-detail-title > span:last-child {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    word-break: break-word;
 }
 
 .pie-detail-cat-prefix {
@@ -2166,18 +2148,12 @@ body.modal-open {
     letter-spacing: 0.04em;
     color: var(--text-muted);
     font-weight: 700;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .pie-detail-stat-value {
     font-size: 0.82rem;
     font-weight: 800;
     color: #ffffff;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .pie-detail-status {
@@ -2185,9 +2161,6 @@ body.modal-open {
     font-size: 0.74rem;
     color: var(--text-secondary);
     font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
 
 .pie-detail-hint {
@@ -2230,13 +2203,13 @@ body.modal-open {
 
 #modalSubcategoryBarsList .breakdown-card {
     cursor: pointer;
-    transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+    transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
 
 #modalSubcategoryBarsList .breakdown-card.is-active {
     border-color: var(--item-accent, #22d3ee);
     box-shadow: 0 0 18px -5px var(--item-accent, #22d3ee);
-    transform: none;
+    transform: translateX(2px);
 }
 
 #modalSubcategoryBarsList .breakdown-card.is-dimmed {
@@ -2468,7 +2441,6 @@ body.modal-open {
     opacity: 1;
     transform: translateX(-50%) translateY(0);
 }
-
 /* ==========================================================================
    DISCIPLINE CALENDAR, LIQUID FILL TILES, DAY INSPECTOR & DATE SWITCHER
    ========================================================================== */
@@ -2477,7 +2449,6 @@ body.modal-open {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    flex-wrap: wrap;
     background: var(--bg-input);
     border: 1px solid var(--border-default);
     border-radius: 0.7rem;
@@ -2785,12 +2756,12 @@ body.modal-open {
     flex-wrap: wrap;
 }
 
-/* Discipline Opt-Out & Multiplier Toggle Pills */
+/* Discipline Opt-Out Toggle Pills (Categories, Subcategories, Checklists) */
 .discipline-toggle-pill {
     border: 1px solid rgba(52, 211, 153, 0.45);
     background: rgba(6, 95, 70, 0.35);
     color: #a7f3d0;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: 0.72rem;
     font-weight: 800;
     padding: 0.22rem 0.55rem;
@@ -2804,18 +2775,10 @@ body.modal-open {
     filter: brightness(1.15);
 }
 
-.discipline-toggle-pill.is-heavy {
-    border-color: rgba(251, 113, 133, 0.58);
-    background: rgba(244, 63, 94, 0.22);
-    color: #fecdd3;
-}
-
 .discipline-toggle-pill.is-off {
     border-color: rgba(148, 163, 184, 0.35);
     background: rgba(30, 41, 59, 0.65);
     color: var(--text-muted);
-    text-decoration: line-through;
-    opacity: 0.72;
 }
 
 .discipline-excluded-badge {
@@ -2828,11 +2791,11 @@ body.modal-open {
     border-radius: 999px;
     white-space: nowrap;
 }
-
 /* ==========================================================================
-   TASKS SUBTABS, CHECKLIST PACKS, QUICK CHECKS & SWIPE TRANSITIONS
+   V7: 5-TAB BALANCED NAV, CHECKLIST PACKS, QUICK CHECKS & SWIPE TRANSITIONS
    ========================================================================== */
 
+/* Tasks 2-pill Sub-Navigation */
 .subtab-bar {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -2886,11 +2849,17 @@ body.modal-open {
 }
 
 /* Calendar 3-Mode Controls & Checklist Mapper */
+.cal-mode-switch {
+    flex-wrap: wrap;
+}
+
 .checklist-assign-bar {
     flex-direction: column;
     align-items: stretch;
     gap: 0.75rem;
 }
+
+
 
 /* Subtle dots on Calendar tiles that have pinned Packs or Individual Checks */
 .day-pack-dots {
@@ -3016,7 +2985,6 @@ body.modal-open {
 .tab-slide-from-left {
     animation: tabSlideFromLeft 0.2s ease-out;
 }
-
 /* ==========================================================================
    V8: CUSTOM WEIGHTS, AVOID GUARDRAILS, MIXED PACK SCHEDULES & DUE TASKS
    ========================================================================== */
@@ -3175,7 +3143,6 @@ body.modal-open {
         grid-template-columns: 1.35fr 1fr auto 92px auto auto;
     }
 }
-
 /* ==========================================================================
    V9: RECURSIVE SUB-CHECKLIST TREES, ROLL-UP PILLS & AUTO-COLLAPSE UI
    ========================================================================== */
@@ -3371,10 +3338,24 @@ body.modal-open {
         justify-content: space-between;
     }
 }
-
 /* ==========================================================================
-   V10: IGNORE-FOR-DAY UI
+   V10: MULTIPLIER DISCIPLINE TOGGLE, DRAFT COLLAPSE & IGNORE-FOR-DAY UI
    ========================================================================== */
+
+.discipline-toggle-pill {
+    font-family: var(--font-mono);
+}
+
+.discipline-toggle-pill.is-heavy {
+    border-color: rgba(251, 113, 133, 0.58);
+    background: rgba(244, 63, 94, 0.22);
+    color: #fecdd3;
+}
+
+.discipline-toggle-pill.is-off {
+    text-decoration: line-through;
+    opacity: 0.72;
+}
 
 .btn-ignore-day {
     background: rgba(51, 65, 85, 0.52);
@@ -3451,7 +3432,48 @@ body.modal-open {
     font-weight: 700;
     text-align: center;
 }
+/* ==========================================================================
+   FIX: ZERO-SHIFT HOVER IN CATEGORY SUBCATEGORY BREAKDOWN MODAL
+   ========================================================================== */
 
+.pie-detail-box {
+    height: 142px;
+    min-height: 142px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.pie-detail-header {
+    align-items: center;
+    min-height: 1.55rem;
+    margin-bottom: 0.45rem;
+}
+
+.pie-detail-title {
+    min-width: 0;
+    flex: 1;
+}
+
+.pie-detail-title > span:last-child {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pie-detail-stat-label,
+.pie-detail-stat-value,
+.pie-detail-status {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#modalSubcategoryBarsList .breakdown-card.is-active {
+    transform: none;
+}
 /* ==========================================================================
    V12: CALENDAR CHECKLIST DIRECTORY, SELECTED-DATE STRIP & SPOTLIGHT
    ========================================================================== */
@@ -3686,9 +3708,8 @@ body.modal-open {
 .cal-date-chip-remove:hover {
     color: #ffffff;
 }
-
 /* ==========================================================================
-   V13/V14: LAYOUT ARRANGE MODE, CROSS-TAB DRAG, SUB-TREE DRAG & PARENT SCORING
+   V13: LAYOUT ARRANGE MODE, CROSS-TAB DRAG, SUB-TREE DRAG & PARENT SCORING
    ========================================================================== */
 
 .header-pill-btn.is-layout-active {
@@ -3877,4 +3898,446 @@ body.is-layout-mode .nav-btn.is-drop-target {
     border: 1px solid rgba(52, 211, 153, 0.55);
     color: #a7f3d0;
     white-space: nowrap;
+}
+
+/* ==========================================================================
+   V15: UNDO TOAST, IN-APP AVOID SLIP MODAL, OVERLAP WARNING & SMART HISTORY
+   ========================================================================== */
+
+.quick-toast {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    max-width: calc(100vw - 2rem);
+}
+
+.quick-toast.has-action {
+    pointer-events: auto;
+    padding-right: 0.55rem;
+}
+
+.toast-undo-btn {
+    border: 1px solid rgba(34, 211, 238, 0.65);
+    background: rgba(34, 211, 238, 0.18);
+    color: #cffafe;
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    font-weight: 800;
+    padding: 0.28rem 0.68rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    white-space: nowrap;
+}
+
+.toast-undo-btn:hover {
+    background: #22d3ee;
+    color: #022c22;
+}
+
+.btn-danger {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(225, 29, 72, 0.35);
+}
+
+.btn-danger:hover {
+    filter: brightness(1.12);
+    transform: translateY(-1px);
+}
+
+/* Avoid Slip Modal Quick Trigger Chips */
+.slip-tag-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+
+.slip-tag-chip {
+    border: 1px solid rgba(251, 113, 133, 0.4);
+    background: rgba(136, 19, 55, 0.25);
+    color: #ffe4e6;
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 0.32rem 0.68rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.slip-tag-chip:hover {
+    background: rgba(225, 29, 72, 0.55);
+    border-color: #fb7185;
+    color: #ffffff;
+}
+
+/* Live Overlap Warning Banner in Log Time Block */
+.log-overlap-warning {
+    padding: 0.65rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: rgba(244, 63, 94, 0.14);
+    border: 1px solid rgba(251, 113, 133, 0.55);
+    color: #ffe4e6;
+    font-size: 0.83rem;
+    font-weight: 600;
+    line-height: 1.45;
+}
+
+/* Smart Logged History Filter Bar & Date Group Headers */
+.history-filter-bar {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+    align-items: center;
+}
+
+@media (min-width: 720px) {
+    .history-filter-bar {
+        grid-template-columns: 1.5fr 1fr auto;
+    }
+}
+
+.history-date-group-row td {
+    background: rgba(30, 41, 59, 0.85) !important;
+    padding: 0.52rem 1rem !important;
+    border-bottom: 1px solid var(--border-default) !important;
+}
+
+.history-date-group-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 800;
+    color: #e2e8f0;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.history-date-group-total {
+    color: var(--accent-cyan);
+    font-size: 0.78rem;
+    text-transform: none;
+}
+
+.mobile-history-date-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.7rem;
+    border-radius: var(--radius-sm);
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.78rem;
+    font-weight: 800;
+    color: #e2e8f0;
+}
+
+.mobile-history-date-header .font-mono {
+    color: var(--accent-cyan);
+    font-size: 0.75rem;
+}
+
+.today-header-controls {
+    flex-shrink: 0;
+}
+
+/* ==========================================================================
+   V16 FINAL: OBSIDIAN POLISH, LIVE STOPWATCH, QUICK CHIPS, REPORT & BACKUP
+   ========================================================================== */
+
+/* Subtle Glass Depth & Hairline Top Highlights */
+.panel {
+    background: linear-gradient(180deg, rgba(24, 33, 56, 0.55) 0%, var(--bg-panel) 18%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow-panel);
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+}
+
+.btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+@keyframes modalPopIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.modal-backdrop:not(.hidden) .modal-card {
+    animation: modalPopIn 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Header Report & Live Stopwatch Pills */
+.header-pill-btn.report-pill {
+    background: rgba(8, 145, 178, 0.22);
+    border-color: rgba(34, 211, 238, 0.48);
+    color: #cffafe;
+}
+
+.header-pill-btn.report-pill:hover {
+    background: rgba(8, 145, 178, 0.42);
+    border-color: #67e8f9;
+    color: #ffffff;
+}
+
+.header-pill-btn.stopwatch-live-pill {
+    font-family: var(--font-mono);
+    background: rgba(6, 95, 70, 0.45);
+    border-color: rgba(52, 211, 153, 0.65);
+    color: #a7f3d0;
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+}
+
+.header-pill-btn.stopwatch-live-pill.is-paused {
+    background: rgba(146, 64, 14, 0.45);
+    border-color: rgba(251, 191, 36, 0.6);
+    color: #fef3c7;
+    box-shadow: none;
+}
+
+/* Error Toast Variant */
+.quick-toast.is-error {
+    border-color: #fb7185;
+    background: #230c18;
+    color: #ffe4e6;
+}
+
+/* Live Stopwatch Bar inside Log Time Block */
+.stopwatch-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--radius-md);
+    background: rgba(9, 13, 24, 0.8);
+    border: 1px solid var(--border-default);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.stopwatch-bar.is-running {
+    border-color: rgba(52, 211, 153, 0.65);
+    background: linear-gradient(135deg, rgba(6, 78, 59, 0.38), rgba(9, 13, 24, 0.9));
+    box-shadow: 0 0 22px -8px rgba(16, 185, 129, 0.55);
+}
+
+.stopwatch-readout-group {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+@keyframes stopwatchPulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.25); opacity: 0.55; }
+}
+
+.stopwatch-dot {
+    width: 0.68rem;
+    height: 0.68rem;
+    border-radius: 999px;
+    background: #475569;
+    flex-shrink: 0;
+}
+
+.stopwatch-bar.is-running .stopwatch-dot {
+    background: #34d399;
+    box-shadow: 0 0 10px #34d399;
+    animation: stopwatchPulse 1.4s ease-in-out infinite;
+}
+
+.stopwatch-label {
+    font-size: 0.68rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    line-height: 1.1;
+}
+
+.stopwatch-digits {
+    font-size: 1.2rem;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: 0.03em;
+    line-height: 1.25;
+}
+
+.stopwatch-bar.is-running .stopwatch-digits {
+    color: #6ee7b7;
+}
+
+/* 1-Tap Quick Time Chips */
+.quick-time-chips {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.quick-time-chip {
+    border: 1px solid var(--border-default);
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    padding: 0.34rem 0.68rem;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+}
+
+.quick-time-chip:hover {
+    border-color: var(--accent-cyan);
+    color: #ffffff;
+    background: rgba(34, 211, 238, 0.14);
+}
+
+/* Completed Action Tasks Archive Switcher */
+.archive-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.task-queue-card.is-archived-task {
+    border-left-color: #10b981;
+    opacity: 0.85;
+}
+
+/* Backup & Portability Grid */
+.backup-actions-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+    .backup-actions-grid {
+        grid-template-columns: repeat(3, 1fr);
+    }
+}
+
+/* Tenure Analysis Report Modal */
+.report-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.75rem;
+}
+
+@media (min-width: 680px) {
+    .report-kpi-grid {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+
+.report-kpi-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 0.95rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+}
+
+.report-kpi-label {
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+}
+
+.report-kpi-val {
+    font-size: 1.4rem;
+    font-weight: 800;
+    color: #ffffff;
+    line-height: 1.2;
+}
+
+.report-kpi-sub {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.report-chart-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.report-trend-bar rect {
+    transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.report-trend-bar:hover rect {
+    fill-opacity: 1;
+    stroke: #ffffff;
+    stroke-width: 1.8;
+}
+
+.report-chart-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.73rem;
+    color: var(--text-muted);
+    margin-top: 0.35rem;
+}
+
+.report-two-col {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    align-items: start;
+}
+
+@media (min-width: 720px) {
+    .report-two-col {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+.report-list-row {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 0.65rem 0.8rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+}
+
+/* Relieve Mobile Inner Scroll Traps on Secondary Lists while Keeping Logged History Scrollable */
+@media (max-width: 719px) {
+    .queue-scroll-box,
+    .template-scroll-box,
+    .cal-dir-scroll {
+        max-height: none;
+        overflow-y: visible;
+        padding-right: 0;
+    }
+
+    .header-actions {
+        gap: 0.35rem;
+    }
+
+    .header-pill-btn {
+        font-size: 0.74rem;
+        padding: 0.36rem 0.58rem;
+    }
 }

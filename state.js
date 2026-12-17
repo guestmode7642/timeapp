@@ -1,5 +1,5 @@
 // ==========================================================================
-// STATE MANAGEMENT, STORAGE & CORE MATH ENGINE (V14 — ZERO-JUMP STABILITY)
+// STATE MANAGEMENT, STORAGE & CORE MATH ENGINE (V16 — FINAL PRODUCTION)
 // ==========================================================================
 
 function escapeHtml(str) {
@@ -46,7 +46,17 @@ function ensureChecklistCollections(data) {
     }
 }
 
-let authSession = JSON.parse(localStorage.getItem('timeLedgerSession')) || null; // { username, token }
+function safeJsonParse(raw, fallback = null) {
+    if (!raw || typeof raw !== 'string') return fallback;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        console.warn('Recovered from invalid stored JSON:', e);
+        return fallback;
+    }
+}
+
+let authSession = safeJsonParse(localStorage.getItem('timeLedgerSession'), null); // { username, token }
 
 function getActiveStorageKey() {
     return authSession && authSession.username
@@ -55,16 +65,16 @@ function getActiveStorageKey() {
 }
 
 function loadInitialAppData() {
-    const activeData = JSON.parse(localStorage.getItem(getActiveStorageKey()));
-    if (activeData) {
+    const activeData = safeJsonParse(localStorage.getItem(getActiveStorageKey()), null);
+    if (activeData && typeof activeData === 'object') {
         ensureChecklistCollections(activeData);
         return activeData;
     }
 
     // Only read legacy unprefixed localStorage when logged out (prevents cross-account leaks)
     if (!authSession || !authSession.username) {
-        const legacy = JSON.parse(localStorage.getItem('timeLedgerData'));
-        if (legacy) {
+        const legacy = safeJsonParse(localStorage.getItem('timeLedgerData'), null);
+        if (legacy && typeof legacy === 'object') {
             ensureChecklistCollections(legacy);
             return legacy;
         }
@@ -79,10 +89,44 @@ let selectedDatesSet = new Set();
 let activeViewDateStr = ''; // Empty string = real Today; 'YYYY-MM-DD' = selected date
 let calendarViewMode = localStorage.getItem('timeLedgerCalMode') || 'discipline'; // 'discipline' | 'map' | 'checklists'
 let activeTasksSubtab = localStorage.getItem('timeLedgerTasksSubtab') || 'action'; // 'action' | 'packs'
+let historyFilterType = 'all'; // 'all' | 'partial' | 'tasks'
+let actionTasksViewMode = 'pending'; // 'pending' | 'completed'
+
+// Persistent Live Stopwatch State
+let stopwatchState = safeJsonParse(localStorage.getItem('timeLedgerStopwatch'), null) || {
+    running: false,
+    startedAtMs: null,
+    elapsedMs: 0,
+    initialStartMs: null
+};
+
+function saveStopwatchState() {
+    try {
+        localStorage.setItem('timeLedgerStopwatch', JSON.stringify(stopwatchState));
+    } catch (e) {}
+}
+
+function getStopwatchElapsedMs() {
+    const base = Number(stopwatchState.elapsedMs) || 0;
+    if (stopwatchState.running && stopwatchState.startedAtMs) {
+        return Math.max(0, base + (Date.now() - stopwatchState.startedAtMs));
+    }
+    return Math.max(0, base);
+}
+
+function formatStopwatchHMS(ms) {
+    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+// Keeps checklist items ticked in this session visible so they never vanish under your finger
+const sessionTouchedChecklistKeys = new Set();
 // Calendar Checklist Directory & Spotlight State (V12)
 let calendarSpotlight = null; // { type: 'pack' | 'adhoc', id: string }
 let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
-
 // ==========================================================================
 // V13: CUSTOMIZABLE PANEL LAYOUT REGISTRY (REORDER & MOVE ACROSS TABS)
 // ==========================================================================
@@ -90,26 +134,27 @@ let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
 let isLayoutMode = false;
 
 const PANEL_REGISTRY = {
-    'panel-today-schedule':        { label: "📅 Today's Planned Schedule",      defaultTab: 'dashboard' },
-    'panel-today-checklists':      { label: "✅ Today's Checklists",            defaultTab: 'dashboard' },
-    'panel-log-form':              { label: '⏱️ Log Time Block',                defaultTab: 'dashboard' },
-    'panel-logged-history':        { label: '📜 Logged History',                defaultTab: 'dashboard' },
-    'panel-tenure':                { label: '⏳ Define Tenure Period',           defaultTab: 'calendar' },
-    'panel-calendar':              { label: '🗓️ Discipline Calendar & Mapper',  defaultTab: 'calendar' },
-    'panel-kpi-metrics':           { label: '🏛️ Tenure KPI Cards (4 Metrics)',  defaultTab: 'calendar' },
-    'panel-category-breakdown':    { label: '📊 Category Breakdown',            defaultTab: 'calendar' },
-    'panel-action-tasks':          { label: '📌 Action Tasks & Deadlines',      defaultTab: 'tasks' },
-    'panel-checklist-packs':       { label: '📋 Checklist Packs',               defaultTab: 'tasks' },
-    'panel-schedule-templates':    { label: '🗓️ Schedule Templates & Blocks',   defaultTab: 'templates' },
-    'panel-category-manager':      { label: '🎨 Manage Categories',             defaultTab: 'templates' },
-    'panel-configured-categories': { label: '🗂️ Configured Categories',         defaultTab: 'templates' }
+    'panel-today-schedule':      { label: "📅 Today's Planned Schedule",      defaultTab: 'dashboard' },
+    'panel-today-checklists':    { label: "✅ Today's Checklists",            defaultTab: 'dashboard' },
+    'panel-log-form':            { label: '⏱️ Log Time Block',                defaultTab: 'dashboard' },
+    'panel-logged-history':      { label: '📜 Logged History',                defaultTab: 'dashboard' },
+    'panel-tenure':              { label: '⏳ Define Tenure Period',           defaultTab: 'calendar' },
+    'panel-calendar':            { label: '🗓️ Discipline Calendar & Mapper',  defaultTab: 'calendar' },
+    'panel-kpi-metrics':         { label: '🏛️ Tenure KPI Cards (4 Metrics)',  defaultTab: 'calendar' },
+    'panel-category-breakdown':  { label: '📊 Category Breakdown',            defaultTab: 'calendar' },
+    'panel-action-tasks':        { label: '📌 Action Tasks & Deadlines',      defaultTab: 'tasks' },
+    'panel-checklist-packs':     { label: '📋 Checklist Packs',               defaultTab: 'tasks' },
+    'panel-schedule-templates':  { label: '🗓️ Schedule Templates & Blocks',   defaultTab: 'templates' },
+    'panel-category-manager':    { label: '🎨 Manage Categories',             defaultTab: 'templates' },
+    'panel-configured-categories': { label: '🗂️ Configured Categories',       defaultTab: 'templates' },
+    'panel-data-backup':           { label: '💾 Data Backup & Export',         defaultTab: 'templates' }
 };
 
 const DEFAULT_PANEL_LAYOUT = {
     dashboard: ['panel-today-schedule', 'panel-today-checklists', 'panel-log-form', 'panel-logged-history'],
     calendar: ['panel-tenure', 'panel-calendar', 'panel-kpi-metrics', 'panel-category-breakdown'],
     tasks: ['panel-action-tasks', 'panel-checklist-packs'],
-    templates: ['panel-schedule-templates', 'panel-category-manager', 'panel-configured-categories']
+    templates: ['panel-schedule-templates', 'panel-category-manager', 'panel-configured-categories', 'panel-data-backup']
 };
 
 function getNormalizedPanelLayout() {
@@ -156,7 +201,7 @@ function getPanelCurrentTab(panelId) {
 
 function isPanelCurrentlyVisible(panelId) {
     const el = document.querySelector(`[data-panel-id="${panelId}"]`);
-    if (!el) return false;
+    if (!el || el.classList.contains('hidden')) return false;
     const sec = el.closest('.tab-section');
     return Boolean(sec && !sec.classList.contains('hidden'));
 }
@@ -178,7 +223,6 @@ function hasAnyScoredDescendantLeaf(item) {
         hasSubItems(child) ? hasAnyScoredDescendantLeaf(child) : (child.countInDiscipline !== false)
     );
 }
-
 function formatShortDateChip(dateStr) {
     if (!dateStr) return '';
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -310,7 +354,6 @@ function getSpotlightMatchForDate(dateStr, spotlightInfo) {
 
     return 'none';
 }
-
 // In-memory expand/collapse overrides for nested checklist trees (key -> boolean)
 const treeExpandState = {};
 const draftTreeExpandState = {};
@@ -400,6 +443,34 @@ function formatHours(decimalHours) {
     if (hrs === 0) return `${sign}${mins} mins`;
     if (mins === 0) return `${sign}${hrs} hrs`;
     return `${sign}${hrs}h:${mins}m`;
+}
+
+// --- Helper: Overlap Detector for Timed Logs ---
+function findOverlappingTimedLogs(fromStr, toStr, excludeTaskId = null) {
+    if (!fromStr || !toStr) return [];
+    const startMs = new Date(fromStr).getTime();
+    const endMs = new Date(toStr).getTime();
+    if (isNaN(startMs) || isNaN(endMs) || endMs <= startMs) return [];
+
+    const overlaps = [];
+    (appData.tasks || []).forEach(t => {
+        if (excludeTaskId && t.id === excludeTaskId) return;
+        const f = new Date(t.from).getTime();
+        const to = new Date(t.to).getTime();
+        if (isNaN(f) || isNaN(to) || to <= f) return;
+
+        const ovStart = Math.max(startMs, f);
+        const ovEnd = Math.min(endMs, to);
+        if (ovEnd - ovStart >= 60000) {
+            overlaps.push({
+                task: t,
+                overlapHrs: (ovEnd - ovStart) / 3600000
+            });
+        }
+    });
+
+    overlaps.sort((a, b) => new Date(a.task.from) - new Date(b.task.from));
+    return overlaps;
 }
 
 // --- Helper: Custom Weight & Polarity ('do' | 'avoid') ---
@@ -898,7 +969,6 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
 
     return out;
 }
-
 // Recursively checks/unchecks all active, non-ignored 'do' leaves under a node (Avoid guardrails stay protected)
 function toggleTreeNodeDoState(item, targetChecked, opts = {}) {
     if (!item) return;
@@ -1036,6 +1106,16 @@ function getTaskAllocatedFraction(task) {
     return getTaskAllocatedPct(task) / 100;
 }
 
+function isOvernightBlock(startTime, endTime) {
+    if (!startTime || !endTime) return false;
+    const [sH, sM] = startTime.split(':').map(Number);
+    const [eH, eM] = endTime.split(':').map(Number);
+    if ([sH, sM, eH, eM].some(isNaN)) return false;
+    const startMins = sH * 60 + sM;
+    const endMins = eH * 60 + eM;
+    return endMins > 0 && endMins < startMins;
+}
+
 function getBlockDurationMins(startTime, endTime) {
     if (!startTime || !endTime) return 0;
     const [sH, sM] = startTime.split(':').map(Number);
@@ -1043,7 +1123,8 @@ function getBlockDurationMins(startTime, endTime) {
     if ([sH, sM, eH, eM].some(isNaN)) return 0;
     const startMins = sH * 60 + sM;
     let endMins = eH * 60 + eM;
-    if (endMins === 0 && startMins > 0) endMins = 1440;
+    if (endMins === startMins) return 0;
+    if (endMins < startMins) endMins += 1440;
     return Math.max(0, endMins - startMins);
 }
 
@@ -1541,7 +1622,7 @@ function getScheduleBlockProgress(dateStr, startTime, endTime) {
 
     const startMins = startH * 60 + startM;
     let endMins = endH * 60 + endM;
-    if (endMins === 0 && startMins > 0) endMins = 1440;
+    if (endMins < startMins) endMins += 1440;
 
     if (endMins <= startMins) {
         return {
@@ -1749,7 +1830,7 @@ function calculateDayDiscipline(dateStr) {
             if (![startH, startM, endH, endM].some(isNaN)) {
                 const startMins = startH * 60 + startM;
                 let endMins = endH * 60 + endM;
-                if (endMins === 0 && startMins > 0) endMins = 1440;
+                if (endMins < startMins) endMins += 1440;
 
                 if (endMins > startMins) {
                     const blockStartMs = new Date(y, m - 1, d, 0, startMins, 0, 0).getTime();
@@ -2223,8 +2304,8 @@ function calculateCategoryBudgets() {
                 let startMins = startH * 60 + startM;
                 let endMins = endH * 60 + endM;
 
-                if (endMins === 0 && startMins > 0) {
-                    endMins = 1440;
+                if (endMins < startMins) {
+                    endMins += 1440;
                 }
                 if (endMins <= startMins) return;
 
@@ -2339,4 +2420,250 @@ function getEffectiveHorizon(deadlineStr) {
     if (diffDays <= 7) return 'week';
     if (diffDays <= 30) return 'month';
     return 'year';
+}
+
+// ==========================================================================
+// V16: TENURE ANALYSIS REPORT ENGINE (TRENDS, ADHERENCE, STREAKS & SLIPS)
+// ==========================================================================
+
+function calculateTenureReport() {
+    ensureChecklistCollections(appData);
+    const metrics = calculateMetrics();
+    const todayKey = getLocalDateKey();
+
+    const startStr = appData.tenure && appData.tenure.start ? appData.tenure.start : '';
+    const endStr = appData.tenure && appData.tenure.end ? appData.tenure.end : '';
+    const hasTenure = Boolean(startStr && endStr && new Date(endStr) > new Date(startStr));
+
+    const trendDays = [];
+    let bestDay = null;
+    let worstDay = null;
+    let consistentDays = 0;
+    let totalSlips = 0;
+    let sumEarnedUnits = 0;
+    let sumTotalUnits = 0;
+    let planDaysSum = 0;
+    let planDaysCount = 0;
+    let chkDaysSum = 0;
+    let chkDaysCount = 0;
+
+    if (hasTenure) {
+        const sObj = new Date(startStr);
+        const eObj = new Date(endStr);
+        let curr = new Date(sObj.getFullYear(), sObj.getMonth(), sObj.getDate());
+
+        while (curr < eObj) {
+            const dKey = getLocalDateKey(curr);
+            if (dKey > todayKey) break;
+
+            const disc = calculateDayDiscipline(dKey);
+            if (disc.hasScore) {
+                trendDays.push({
+                    dateStr: dKey,
+                    score: disc.score,
+                    planPct: disc.planPct,
+                    checklistPct: disc.checklistPct,
+                    slips: disc.avoidSlippedCount || 0,
+                    isToday: disc.isToday
+                });
+
+                sumEarnedUnits += (disc.earnedUnits || 0);
+                sumTotalUnits += (disc.totalUnits || 0);
+                if (disc.score >= 70) consistentDays++;
+                totalSlips += (disc.avoidSlippedCount || 0);
+
+                if (disc.planPct !== null) {
+                    planDaysSum += disc.planPct;
+                    planDaysCount++;
+                }
+                if (disc.checklistPct !== null) {
+                    chkDaysSum += disc.checklistPct;
+                    chkDaysCount++;
+                }
+
+                const considerForExtremes = !disc.isToday || trendDays.length === 1;
+                if (considerForExtremes) {
+                    if (!bestDay || disc.score > bestDay.score) bestDay = { dateStr: dKey, score: disc.score };
+                    if (!worstDay || disc.score < worstDay.score) worstDay = { dateStr: dKey, score: disc.score };
+                }
+            }
+            curr.setDate(curr.getDate() + 1);
+        }
+    }
+
+    const overallScore = sumTotalUnits > 0
+        ? Math.round((sumEarnedUnits / sumTotalUnits) * 100)
+        : (trendDays.length > 0 ? Math.round(trendDays.reduce((a, b) => a + b.score, 0) / trendDays.length) : null);
+
+    const tStart = hasTenure ? new Date(startStr).getTime() : null;
+    const tEnd = hasTenure ? new Date(endStr).getTime() : null;
+    const catLoggedMap = {};
+    (appData.tasks || []).forEach(t => {
+        const f = new Date(t.from).getTime();
+        const to = new Date(t.to).getTime();
+        if (isNaN(f) || isNaN(to) || to <= f) return;
+        const os = tStart ? Math.max(f, tStart) : f;
+        const oe = tEnd ? Math.min(to, tEnd) : to;
+        if (oe <= os) return;
+        const hrs = (oe - os) / 3600000;
+        if (Array.isArray(t.splits)) {
+            t.splits.forEach(sp => {
+                const share = hrs * ((parseFloat(sp.percentage) || 0) / 100);
+                if (share > 0) catLoggedMap[sp.categoryId] = (catLoggedMap[sp.categoryId] || 0) + share;
+            });
+        } else {
+            catLoggedMap[t.categoryId] = (catLoggedMap[t.categoryId] || 0) + hrs;
+        }
+    });
+
+    const categoryComparison = (appData.categories || [])
+        .filter(c => c.id !== 'cat-unassigned')
+        .map(c => {
+            const plannedHrs = metrics.categoryBudgets[c.id] || 0;
+            const loggedHrs = catLoggedMap[c.id] || 0;
+            const adherencePct = plannedHrs > 0.001
+                ? Math.round((loggedHrs / plannedHrs) * 100)
+                : (loggedHrs > 0.001 ? 100 : 0);
+            return {
+                cat: c,
+                plannedHrs,
+                loggedHrs,
+                adherencePct,
+                deltaHrs: loggedHrs - plannedHrs
+            };
+        })
+        .filter(row => row.plannedHrs > 0.01 || row.loggedHrs > 0.01)
+        .sort((a, b) => b.loggedHrs - a.loggedHrs);
+
+    const streakEntries = [];
+    const seenStreakIds = new Set();
+
+    const walkPackForStreaks = (pack, items, inheritedSchedule) => {
+        if (!Array.isArray(items)) return;
+        items.forEach(it => {
+            const st = calculateItemStreak({ source: 'pack', pack, item: it, inheritedSchedule }, todayKey);
+            if (st >= 1 && !seenStreakIds.has(it.id)) {
+                seenStreakIds.add(it.id);
+                streakEntries.push({
+                    title: it.title || 'Habit',
+                    sourceLabel: `📋 ${pack.name}`,
+                    color: pack.color || '#10b981',
+                    kind: hasSubItems(it) ? 'parent' : getItemKind(it),
+                    weight: getItemWeight(it),
+                    streak: st
+                });
+            }
+            if (hasSubItems(it)) {
+                walkPackForStreaks(pack, it.subItems, getEffectiveItemSchedule(it, inheritedSchedule));
+            }
+        });
+    };
+
+    (appData.checklistPacks || []).forEach(pack => {
+        walkPackForStreaks(pack, pack.items || [], pack.schedule);
+    });
+
+    const walkTemplateForStreaks = (tpl, block, items) => {
+        if (!Array.isArray(items)) return;
+        const cat = (appData.categories || []).find(c => c.id === block.categoryId);
+        items.forEach(it => {
+            const st = calculateItemStreak({ source: 'template', tplId: tpl.id, item: it }, todayKey);
+            if (st >= 1 && !seenStreakIds.has(it.id)) {
+                seenStreakIds.add(it.id);
+                streakEntries.push({
+                    title: it.title || 'Routine',
+                    sourceLabel: `🗓️ ${tpl.name} • ${block.label}`,
+                    color: (cat && cat.color) || tpl.color || '#6366f1',
+                    kind: hasSubItems(it) ? 'parent' : getItemKind(it),
+                    weight: getItemWeight(it),
+                    streak: st
+                });
+            }
+            if (hasSubItems(it)) {
+                walkTemplateForStreaks(tpl, block, it.subItems);
+            }
+        });
+    };
+
+    (appData.templates || []).forEach(tpl => {
+        (tpl.blocks || []).forEach(block => {
+            walkTemplateForStreaks(tpl, block, block.checklist || []);
+        });
+    });
+
+    streakEntries.sort((a, b) => (b.streak - a.streak) || (b.weight - a.weight));
+
+    const slipLogs = [];
+    const triggerCounts = {};
+    const recordSlipTrigger = (title, sourceLabel, dateStr, note, weight) => {
+        slipLogs.push({ title, sourceLabel, dateStr, note: note || '', weight });
+        if (note && note.trim()) {
+            note.split(/[,;\n]+/).forEach(rawTag => {
+                const cleaned = rawTag.trim();
+                if (!cleaned) return;
+                const key = cleaned.toLowerCase();
+                if (!triggerCounts[key]) triggerCounts[key] = { label: cleaned, count: 0 };
+                triggerCounts[key].count++;
+            });
+        }
+    };
+
+    const walkDatedSlips = (items, sourceLabel) => {
+        if (!Array.isArray(items)) return;
+        items.forEach(it => {
+            if (Array.isArray(it.slippedDates) && it.slippedDates.length > 0) {
+                it.slippedDates.forEach(dStr => {
+                    const note = (it.slipNotes && it.slipNotes[dStr]) ? it.slipNotes[dStr] : '';
+                    recordSlipTrigger(it.title || 'Guardrail', sourceLabel, dStr, note, getItemWeight(it));
+                });
+            }
+            if (hasSubItems(it)) walkDatedSlips(it.subItems, sourceLabel);
+        });
+    };
+
+    (appData.checklistPacks || []).forEach(pack => walkDatedSlips(pack.items || [], `📋 ${pack.name}`));
+    (appData.templates || []).forEach(tpl => {
+        (tpl.blocks || []).forEach(b => walkDatedSlips(b.checklist || [], `🗓️ ${tpl.name} • ${b.label}`));
+    });
+
+    const walkBoolSlips = (items, sourceLabel, dateStr) => {
+        if (!Array.isArray(items)) return;
+        items.forEach(it => {
+            if (it.slipped) {
+                recordSlipTrigger(it.title || 'Guardrail', sourceLabel, dateStr, it.slipNote || '', getItemWeight(it));
+            }
+            if (hasSubItems(it)) walkBoolSlips(it.subItems, sourceLabel, dateStr);
+        });
+    };
+
+    Object.entries(appData.adHocChecklists || {}).forEach(([dStr, list]) => {
+        walkBoolSlips(list, '⚡ Quick Check', dStr);
+    });
+    (appData.tasksQueue || []).forEach(tq => {
+        if (hasSubItems(tq)) {
+            const dStr = tq.deadline ? getLocalDateKey(tq.deadline) : todayKey;
+            walkBoolSlips(tq.subItems, `📌 ${tq.title || tq.text || 'Task'}`, dStr);
+        }
+    });
+
+    slipLogs.sort((a, b) => String(b.dateStr).localeCompare(String(a.dateStr)));
+    const topTriggers = Object.values(triggerCounts).sort((a, b) => b.count - a.count).slice(0, 8);
+
+    return {
+        hasTenure,
+        metrics,
+        overallScore,
+        avgPlanPct: planDaysCount > 0 ? Math.round(planDaysSum / planDaysCount) : null,
+        avgChecklistPct: chkDaysCount > 0 ? Math.round(chkDaysSum / chkDaysCount) : null,
+        evaluatedDays: trendDays.length,
+        consistentDays,
+        totalSlips,
+        bestDay,
+        worstDay,
+        trendDays,
+        categoryComparison,
+        topStreaks: streakEntries.slice(0, 10),
+        topTriggers,
+        recentSlips: slipLogs.slice(0, 12)
+    };
 }

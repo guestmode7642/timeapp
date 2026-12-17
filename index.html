@@ -12,7 +12,7 @@
     <link rel="apple-touch-icon" href="/icon-192.png">
     <title>Time Ledger</title>
     <link rel="manifest" href="/manifest.json?v=4">
-    <link rel="stylesheet" href="styles.css?v=14">
+    <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
 
@@ -29,6 +29,12 @@
                 </div>
 
                 <div class="header-actions">
+                    <button type="button" id="headerStopwatchPill" onclick="jumpToStopwatch()" class="header-pill-btn stopwatch-live-pill hidden" title="Live stopwatch running — click to jump to logger">
+                        ⏱️ 00:00:00
+                    </button>
+                    <button type="button" id="openReportBtn" onclick="openTenureReportModal()" class="header-pill-btn report-pill" title="Open Tenure Analysis Report">
+                        📈 Report
+                    </button>
                     <button type="button" id="layoutModeToggleBtn" onclick="toggleLayoutMode()" class="header-pill-btn" title="Rearrange panels or move them across tabs">
                         🧩 Layout
                     </button>
@@ -76,14 +82,13 @@
                             <span class="month-score-pill hidden" id="todayDisciplinePill">🎯 0%</span>
                         </div>
                     </div>
-                    <div class="btn-row" style="align-items:center;">
-                        <button type="button" id="todayViewTemplateBtn" onclick="openActiveTodayTemplateModal()" class="btn btn-secondary btn-sm hidden">👁️ View Full Day</button>
+                    <div class="btn-row today-header-controls" style="align-items:center;">
+                        <button type="button" id="todayViewTemplateBtn" onclick="openActiveTodayTemplateModal()" class="btn btn-secondary btn-sm hidden">👁️ Full Day</button>
                         <div class="date-nav-bar">
                             <button type="button" onclick="stepActiveViewDate(-1)" class="date-nav-btn" title="Previous day" aria-label="Previous day">◀</button>
                             <input type="date" id="activeViewDateInput" onchange="setActiveViewDate(this.value)" class="date-nav-input" aria-label="Select date">
                             <button type="button" onclick="stepActiveViewDate(1)" class="date-nav-btn" title="Next day" aria-label="Next day">▶</button>
                         </div>
-                        <div class="date-chip" id="todayDateStr"></div>
                     </div>
                 </div>
 
@@ -174,6 +179,22 @@
                 </div>
 
                 <form id="taskLogForm" onsubmit="handleTaskSubmit(event)" class="stack-md">
+                    <!-- Live Stopwatch Bar (Persists Across Reloads) -->
+                    <div id="stopwatchBar" class="stopwatch-bar">
+                        <div class="stopwatch-readout-group">
+                            <span id="stopwatchPulseDot" class="stopwatch-dot"></span>
+                            <div>
+                                <div class="stopwatch-label">Live Timer</div>
+                                <div id="stopwatchDisplay" class="font-mono stopwatch-digits">00:00:00</div>
+                            </div>
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="stopwatchToggleBtn" onclick="toggleStopwatchRun()" class="btn btn-success btn-sm">▶ Start</button>
+                            <button type="button" id="stopwatchStopFillBtn" onclick="stopAndFillStopwatch()" class="btn btn-view btn-sm hidden">⏹ Stop &amp; Fill</button>
+                            <button type="button" id="stopwatchResetBtn" onclick="resetStopwatch()" class="btn btn-secondary btn-sm hidden" title="Reset timer">↺</button>
+                        </div>
+                    </div>
+
                     <!-- Schedule Block / Partial-Log / Edit Reminder Banner -->
                     <div id="logContextBanner" class="log-context-banner hidden">
                         <span id="logContextBannerText"></span>
@@ -190,6 +211,19 @@
                             <input type="datetime-local" id="logToTime" required class="form-input">
                         </div>
                     </div>
+
+                    <!-- 1-Tap Quick Time Chips -->
+                    <div class="quick-time-chips" aria-label="Quick Time Shortcuts">
+                        <button type="button" onclick="applyQuickLogTimeChip('last')" class="quick-time-chip" title="Snap From Time to latest logged end">⏮ Last Log</button>
+                        <button type="button" onclick="applyQuickLogTimeChip('now')" class="quick-time-chip" title="Set To Time to current time">🕒 Now</button>
+                        <button type="button" onclick="applyQuickLogTimeChip('15m')" class="quick-time-chip">+15m</button>
+                        <button type="button" onclick="applyQuickLogTimeChip('30m')" class="quick-time-chip">+30m</button>
+                        <button type="button" onclick="applyQuickLogTimeChip('1h')" class="quick-time-chip">+1h</button>
+                        <button type="button" onclick="applyQuickLogTimeChip('2h')" class="quick-time-chip">+2h</button>
+                    </div>
+
+                    <!-- Live Overlap Warning Banner -->
+                    <div id="logOverlapWarning" class="log-overlap-warning hidden"></div>
 
                     <div class="form-grid-2">
                         <div>
@@ -253,14 +287,33 @@
                 </form>
             </div>
 
-            <!-- 4. Logged History (Right below Log Time Block by default; movable via Layout Mode) -->
+            <!-- 4. Logged History (Grouped by Date + Search, Category & Type Filters + Direct Edit) -->
             <div class="panel layout-panel" id="panel-logged-history" data-panel-id="panel-logged-history">
                 <div class="panel-header">
                     <div>
                         <h3 class="panel-title">📜 Logged History</h3>
-                        <p class="panel-sub">Click <strong>View</strong> on any entry to inspect splits or assign remaining hours.</p>
+                        <p class="panel-sub">Grouped by day with daily totals. Tap <strong>Edit</strong> or <strong>View</strong> directly on any entry.</p>
                     </div>
-                    <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
+                    <div class="btn-row" style="align-items:center;">
+                        <span class="counter-pill" id="historyFilterCount">0 Logs</span>
+                        <button onclick="clearLogs()" class="btn btn-danger-outline">Clear All</button>
+                    </div>
+                </div>
+
+                <!-- History Search, Category Filter & Quick Pills -->
+                <div class="history-filter-bar">
+                    <div class="search-input-wrap">
+                        <input type="text" id="historySearchInput" oninput="renderTasksTable(); toggleSearchClearBtn(this)" placeholder="🔍 Search logs by title, note, or category..." class="form-input">
+                        <button type="button" class="search-clear-btn hidden" onclick="clearSearchInput('historySearchInput')" aria-label="Clear search" title="Clear search">✕</button>
+                    </div>
+                    <select id="historyFilterCategory" onchange="renderTasksTable()" class="form-select" aria-label="Filter logs by category">
+                        <option value="all">📂 All Categories</option>
+                    </select>
+                    <div class="checklist-filter-bar" role="tablist" aria-label="Filter log type">
+                        <button type="button" id="histFilterAllBtn" onclick="setHistoryFilterType('all')" class="checklist-filter-btn active">All</button>
+                        <button type="button" id="histFilterPartialBtn" onclick="setHistoryFilterType('partial')" class="checklist-filter-btn">⏳ Partial</button>
+                        <button type="button" id="histFilterTasksBtn" onclick="setHistoryFilterType('tasks')" class="checklist-filter-btn">✓ Tasks</button>
+                    </div>
                 </div>
 
                 <div class="history-scroll-box">
@@ -298,6 +351,7 @@
                         <h3 class="panel-title">⏳ Define Tenure Period</h3>
                         <p class="panel-sub">Master start and end boundaries for your hour bank, Calendar, and recurring Checklist Packs.</p>
                     </div>
+                    <button type="button" onclick="openTenureReportModal()" class="btn btn-view btn-sm">📈 Tenure Report</button>
                 </div>
                 <form id="tenureForm" onsubmit="handleTenureSubmit(event)" class="stack-md">
                     <div class="form-grid-2">
@@ -602,6 +656,15 @@
                             <button type="submit" class="btn btn-primary">+ Add Action Task</button>
                         </div>
                     </form>
+
+                    <!-- Pending | Completed Archive Switcher -->
+                    <div class="archive-switch-row">
+                        <div class="checklist-filter-bar" role="tablist" aria-label="Action Tasks Status">
+                            <button type="button" id="taskViewPendingBtn" onclick="setActionTasksViewMode('pending')" class="checklist-filter-btn active">📌 Pending (0)</button>
+                            <button type="button" id="taskViewCompletedBtn" onclick="setActionTasksViewMode('completed')" class="checklist-filter-btn">✅ Completed (0)</button>
+                        </div>
+                        <button type="button" id="clearCompletedTasksBtn" onclick="clearCompletedActionTasks()" class="btn btn-danger-outline btn-sm hidden">Clear Completed</button>
+                    </div>
 
                     <!-- Filter & Search Bar Controls -->
                     <div class="form-grid-4">
@@ -1161,7 +1224,58 @@
                 </div>
             </div>
 
+            <!-- 4. Data Backup, Restore & CSV Export -->
+            <div class="panel layout-panel" id="panel-data-backup" data-panel-id="panel-data-backup">
+                <div class="panel-header">
+                    <div>
+                        <h3 class="panel-title">💾 Data Backup &amp; Portability</h3>
+                        <p class="panel-sub">Download a complete JSON backup, restore safely (with Undo), or export your logged history to CSV.</p>
+                    </div>
+                </div>
+                <div class="backup-actions-grid">
+                    <button type="button" onclick="exportAppDataJson()" class="btn btn-primary">⬇️ Export JSON Backup</button>
+                    <button type="button" onclick="triggerImportAppDataJson()" class="btn btn-secondary">⬆️ Import JSON Backup</button>
+                    <button type="button" onclick="exportLogsToCsv()" class="btn btn-view">📊 Export Logs (CSV)</button>
+                    <input type="file" id="importJsonFileInput" accept=".json,application/json" class="hidden" onchange="handleImportAppDataJson(event)">
+                </div>
+            </div>
+
         </section>
+
+        <!-- ================= AVOID GUARDRAIL SLIP MODAL (IN-APP DARK UI) ================= -->
+        <div id="avoidSlipModal" class="modal-backdrop hidden" onclick="handleAvoidSlipBackdropClick(event)">
+            <div class="modal-card" style="max-width: 480px; border-top: 4px solid #f43f5e;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <h3 class="panel-title" id="avoidSlipModalTitle">⚠️ Record Guardrail Slip</h3>
+                        <p class="panel-sub" id="avoidSlipModalSub">Optional trigger note for future analysis.</p>
+                    </div>
+                    <button type="button" onclick="closeAvoidSlipModal()" class="btn-icon-delete">✕</button>
+                </div>
+
+                <form id="avoidSlipForm" onsubmit="handleAvoidSlipSubmit(event)" class="stack-md">
+                    <div>
+                        <span class="form-label">Quick Trigger Tags (Optional)</span>
+                        <div class="slip-tag-chips">
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Tired')">😴 Tired</button>
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Phone / Scroll')">📱 Phone</button>
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Stress')">😤 Stress</button>
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Late Night')">🌙 Late Night</button>
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Boredom')">😶 Boredom</button>
+                            <button type="button" class="slip-tag-chip" onclick="appendAvoidSlipTag('Social')">👥 Social</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="form-label" for="avoidSlipNoteInput">Trigger Note (Optional)</label>
+                        <textarea id="avoidSlipNoteInput" rows="2" placeholder="What triggered this slip? (leave blank if none)" class="form-input"></textarea>
+                    </div>
+                    <div class="form-actions" style="gap:0.5rem;">
+                        <button type="button" onclick="closeAvoidSlipModal()" class="btn btn-secondary">Keep Clean</button>
+                        <button type="submit" class="btn btn-danger">Record Slip ⚠️</button>
+                    </div>
+                </form>
+            </div>
+        </div>
 
         <!-- ================= QUICK SUB-CHECKLIST ADD MODAL (ALL 4 LAYERS) ================= -->
         <div id="quickSubItemModal" class="modal-backdrop hidden" onclick="handleQuickSubModalBackdropClick(event)">
@@ -1471,6 +1585,44 @@
             </div>
         </div>
 
+        <!-- ================= TENURE ANALYSIS REPORT MODAL ================= -->
+        <div id="tenureReportModal" class="modal-backdrop hidden" onclick="handleTenureReportBackdropClick(event)">
+            <div class="modal-card" style="max-width: 860px; border-top: 4px solid #22d3ee;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <h3 class="panel-title">📈 Tenure Analysis Report</h3>
+                        <p class="panel-sub" id="reportModalSub">Discipline trends, planned vs. actual hours, top streaks &amp; guardrail slip triggers.</p>
+                    </div>
+                    <div class="btn-row">
+                        <button type="button" onclick="exportLogsToCsv()" class="btn btn-secondary btn-sm">📊 CSV</button>
+                        <button type="button" onclick="exportAppDataJson()" class="btn btn-secondary btn-sm">💾 Backup</button>
+                        <button type="button" onclick="closeTenureReportModal()" class="btn-icon-delete">✕</button>
+                    </div>
+                </div>
+
+                <div id="tenureReportBody" class="stack-md" style="max-height: 68vh; overflow-y: auto; padding-right: 0.25rem;">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+        </div>
+
+        <!-- ================= IN-APP CONFIRM MODAL (ZERO NATIVE CONFIRM POPUPS) ================= -->
+        <div id="appConfirmModal" class="modal-backdrop hidden" onclick="handleAppConfirmBackdropClick(event)">
+            <div class="modal-card" id="appConfirmCard" style="max-width: 440px;">
+                <div class="panel-header">
+                    <div style="min-width:0;">
+                        <h3 class="panel-title" id="appConfirmTitle">Confirm Action</h3>
+                    </div>
+                    <button type="button" onclick="closeConfirmModal()" class="btn-icon-delete">✕</button>
+                </div>
+                <p id="appConfirmMessage" style="font-size:0.92rem; color:var(--text-secondary); line-height:1.55;"></p>
+                <div class="form-actions" style="gap:0.5rem;">
+                    <button type="button" onclick="closeConfirmModal()" class="btn btn-secondary">Cancel</button>
+                    <button type="button" id="appConfirmOkBtn" onclick="executeConfirmModal()" class="btn btn-danger">Confirm</button>
+                </div>
+            </div>
+        </div>
+
         <!-- ================= USER AUTH MODAL (SHOWN ONLY IF LOGGED OUT) ================= -->
         <div id="authModal" class="modal-backdrop hidden">
             <div class="modal-card" style="max-width: 440px;">
@@ -1507,8 +1659,8 @@
     </main>
 
     <!-- Modular Offline Scripts -->
-    <script src="state.js?v=14"></script>
-    <script src="render.js?v=14"></script>
-    <script src="handlers.js?v=14"></script>
+    <script src="state.js?v=16"></script>
+    <script src="render.js?v=16"></script>
+    <script src="handlers.js?v=16"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 // ==========================================================================
-// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V14 — ZERO-JUMP STABILITY)
+// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V16 — FINAL PRODUCTION)
 // ==========================================================================
 
 // --- Tab Navigation, Refresh Persistence & Mobile Back-Gesture / Escape History ---
@@ -50,6 +50,14 @@ function closeAllModalsForNav() {
 }
 
 function closeTopModal(fromPopState = false) {
+    if (typeof appConfirmModalState !== 'undefined' && appConfirmModalState) {
+        closeConfirmModal(fromPopState);
+        return true;
+    }
+    if (typeof avoidSlipModalState !== 'undefined' && avoidSlipModalState) {
+        closeAvoidSlipModal(fromPopState);
+        return true;
+    }
     if (typeof calEditAdHocState !== 'undefined' && calEditAdHocState) {
         closeCalEditAdHocModal(fromPopState);
         return true;
@@ -80,6 +88,10 @@ function closeTopModal(fromPopState = false) {
     }
     if (typeof activeDayInspectorDateStr !== 'undefined' && activeDayInspectorDateStr) {
         closeDayInspectorModal(fromPopState);
+        return true;
+    }
+    if (typeof isTenureReportOpen !== 'undefined' && isTenureReportOpen) {
+        closeTenureReportModal(fromPopState);
         return true;
     }
     return false;
@@ -128,11 +140,11 @@ function switchTab(tabId, pushHistory = true, slideDirection = null, forceApply 
         applyPanelLayoutToDom();
     }
 
-    if (isPanelCurrentlyVisible('panel-calendar')) {
-        renderCalendarMatrix();
-    }
     if (tabId === 'tasks') {
         switchTasksSubtab(activeTasksSubtab || 'action', false);
+    }
+    if (typeof renderVisiblePanels === 'function') {
+        renderVisiblePanels();
     }
 }
 
@@ -164,12 +176,16 @@ function switchTasksSubtab(subtab, savePref = true) {
     }
 
     if (activeTasksSubtab === 'packs' || !useSubtabs) {
+        if (typeof _dirtyPanels !== 'undefined') _dirtyPanels.packs = true;
         renderChecklistPacksList();
         renderPackDraftItems();
+        if (typeof _dirtyPanels !== 'undefined') _dirtyPanels.packs = false;
     }
     if (activeTasksSubtab === 'action' || !useSubtabs) {
+        if (typeof _dirtyPanels !== 'undefined') _dirtyPanels.tasksQueue = true;
         renderTaskQueueList();
         renderTaskDraftSubItems();
+        if (typeof _dirtyPanels !== 'undefined') _dirtyPanels.tasksQueue = false;
     }
 }
 
@@ -294,6 +310,7 @@ function setActiveViewDate(dateStr) {
     } else {
         activeViewDateStr = dateStr;
     }
+    sessionTouchedChecklistKeys.clear();
     closeQuickCheckForm();
     renderTodayBanner();
     renderTodayChecklists();
@@ -415,6 +432,7 @@ function prefillBlankLogForDate(dateStr) {
     if (splitSection) splitSection.classList.add('hidden');
 
     showLogContextBanner(`📅 Logging new time block for ${formatDateKeyReadable(dateStr)}.`, false);
+    updateLogOverlapWarning();
     document.getElementById('logSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
     document.getElementById('logTitle').focus();
 }
@@ -590,6 +608,9 @@ function toggleLiveChecklistNode(layer, refA, refB, itemId, dateStr, scopeKey, t
         const found = findItemInTree(pack.items, itemId);
         if (!found) return;
 
+        const rootItemId = (found.ancestors && found.ancestors.length > 0) ? found.ancestors[0].id : found.item.id;
+        sessionTouchedChecklistKeys.add(`pack:${refA}::${rootItemId}:${dateStr}`);
+
         const inheritedSchedule = resolveInheritedScheduleForAncestors(pack.schedule, found.ancestors);
         toggleTreeNodeDoState(found.item, checked, { mode: 'dated', dateStr, pack, inheritedSchedule });
         const autoTitle = syncTreeCollapseAfterToggle(
@@ -611,6 +632,9 @@ function toggleLiveChecklistNode(layer, refA, refB, itemId, dateStr, scopeKey, t
         const found = findItemInTree(block.checklist, itemId);
         if (!found) return;
 
+        const rootItemId = (found.ancestors && found.ancestors.length > 0) ? found.ancestors[0].id : found.item.id;
+        sessionTouchedChecklistKeys.add(`template:${refA}:${refB}:${rootItemId}:${dateStr}`);
+
         const opts = { mode: 'dated', dateStr };
         toggleTreeNodeDoState(found.item, checked, opts);
         const autoTitle = syncTreeCollapseAfterToggle(block.checklist, itemId, scopeKey, opts, checked);
@@ -619,12 +643,102 @@ function toggleLiveChecklistNode(layer, refA, refB, itemId, dateStr, scopeKey, t
     }
 }
 
-function promptForAvoidSlipNote(itemTitle, weight) {
-    const wLabel = formatWeightBadge(weight);
-    return prompt(
-        `Record slip for "${itemTitle}" (${wLabel} weight)?\n\nOptional trigger note for future analysis (leave blank & click OK to record, or Cancel to keep Clean):`,
-        ''
-    );
+let avoidSlipModalState = null; // { layer, refA, refB, itemId, dateStr, itemTitle }
+
+function openAvoidSlipModal(layer, refA, refB, itemId, dateStr, itemTitle, weight) {
+    avoidSlipModalState = { layer, refA, refB, itemId, dateStr, itemTitle };
+    const modal = document.getElementById('avoidSlipModal');
+    const titleEl = document.getElementById('avoidSlipModalTitle');
+    const subEl = document.getElementById('avoidSlipModalSub');
+    const noteEl = document.getElementById('avoidSlipNoteInput');
+
+    if (titleEl) titleEl.innerText = `⚠️ Slip: ${itemTitle}`;
+    if (subEl) subEl.innerText = `Recording guardrail slip (${formatWeightBadge(weight)} weight) on ${dateStr}. Add an optional trigger note below.`;
+    if (noteEl) noteEl.value = '';
+
+    if (modal) modal.classList.remove('hidden');
+    pushModalHistory('avoidSlip');
+    if (noteEl) noteEl.focus();
+}
+
+function closeAvoidSlipModal(fromPopState = false) {
+    avoidSlipModalState = null;
+    const modal = document.getElementById('avoidSlipModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'avoidSlip') {
+        history.back();
+    }
+}
+
+function handleAvoidSlipBackdropClick(event) {
+    if (event.target && event.target.id === 'avoidSlipModal') {
+        closeAvoidSlipModal();
+    }
+}
+
+function appendAvoidSlipTag(tag) {
+    const noteEl = document.getElementById('avoidSlipNoteInput');
+    if (!noteEl) return;
+    const current = noteEl.value.trim();
+    if (!current) {
+        noteEl.value = tag;
+    } else if (!current.toLowerCase().includes(tag.toLowerCase())) {
+        noteEl.value = `${current}, ${tag}`;
+    }
+    noteEl.focus();
+}
+
+function handleAvoidSlipSubmit(e) {
+    e.preventDefault();
+    if (!avoidSlipModalState) return;
+    const { layer, refA, refB, itemId, dateStr } = avoidSlipModalState;
+    const note = (document.getElementById('avoidSlipNoteInput')?.value || '').trim();
+    closeAvoidSlipModal();
+
+    ensureChecklistCollections(appData);
+
+    if (layer === 'action_task') {
+        const task = (appData.tasksQueue || []).find(t => t.id === refA);
+        const found = task && Array.isArray(task.subItems) ? findItemInTree(task.subItems, itemId) : null;
+        if (!found) return;
+        found.item.slipped = true;
+        found.item.slipNote = note;
+        if (task.completed) syncActionTaskCompletionRecord(task, false, dateStr);
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${found.item.title}"`);
+        return;
+    }
+
+    if (layer === 'adhoc') {
+        const found = findItemInTree(appData.adHocChecklists[refA] || [], itemId);
+        if (!found) return;
+        found.item.slipped = true;
+        found.item.slipNote = note;
+        saveData();
+        showQuickToast(`⚠️ Recorded slip on "${found.item.title}"`);
+        return;
+    }
+
+    let rootList = null;
+    if (layer === 'pack') {
+        const pack = appData.checklistPacks.find(p => p.id === refA);
+        if (pack && Array.isArray(pack.items)) rootList = pack.items;
+    } else if (layer === 'template') {
+        const tpl = appData.templates.find(t => t.id === refA);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === refB) : null;
+        if (block && Array.isArray(block.checklist)) rootList = block.checklist;
+    }
+    if (!rootList) return;
+
+    const found = findItemInTree(rootList, itemId);
+    if (!found) return;
+    const item = found.item;
+    if (!Array.isArray(item.slippedDates)) item.slippedDates = [];
+    if (!item.slipNotes || typeof item.slipNotes !== 'object') item.slipNotes = {};
+    if (!item.slippedDates.includes(dateStr)) item.slippedDates.push(dateStr);
+    if (note) item.slipNotes[dateStr] = note;
+    saveData();
+    showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
 }
 
 function toggleLiveAvoidSlip(layer, refA, refB, itemId, dateStr) {
@@ -647,15 +761,7 @@ function toggleLiveAvoidSlip(layer, refA, refB, itemId, dateStr) {
             saveData();
             showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
         } else {
-            const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-            if (note === null) return;
-            item.slipped = true;
-            item.slipNote = note.trim();
-            if (task.completed) {
-                syncActionTaskCompletionRecord(task, false, dateStr);
-            }
-            saveData();
-            showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+            openAvoidSlipModal(layer, refA, refB, itemId, dateStr, item.title, getItemWeight(item));
         }
         return;
     }
@@ -672,12 +778,7 @@ function toggleLiveAvoidSlip(layer, refA, refB, itemId, dateStr) {
             saveData();
             showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
         } else {
-            const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-            if (note === null) return;
-            item.slipped = true;
-            item.slipNote = note.trim();
-            saveData();
-            showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+            openAvoidSlipModal(layer, refA, refB, itemId, dateStr, item.title, getItemWeight(item));
         }
         return;
     }
@@ -706,12 +807,7 @@ function toggleLiveAvoidSlip(layer, refA, refB, itemId, dateStr) {
         saveData();
         showQuickToast(`🛡️ Restored "${item.title}" to Clean`);
     } else {
-        const note = promptForAvoidSlipNote(item.title, getItemWeight(item));
-        if (note === null) return;
-        item.slippedDates.push(dateStr);
-        if (note.trim()) item.slipNotes[dateStr] = note.trim();
-        saveData();
-        showQuickToast(`⚠️ Recorded slip on "${item.title}"`);
+        openAvoidSlipModal(layer, refA, refB, itemId, dateStr, item.title, getItemWeight(item));
     }
 }
 
@@ -985,10 +1081,8 @@ function deleteActionTaskSubItem(taskId, itemId) {
     if (!task || !Array.isArray(task.subItems)) return;
     const found = findItemInTree(task.subItems, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Delete "${found.item.title}" and all nested sub-checklists inside it?`
-        : `Remove "${found.item.title}" from this task?`;
-    if (!confirm(msg)) return;
+    const removedTitle = found.item.title || 'sub-item';
+    const prevSnapshot = snapshotAppDataForUndo();
 
     removeItemFromTree(task.subItems, itemId);
     if (hasSubItems(task)) {
@@ -998,6 +1092,7 @@ function deleteActionTaskSubItem(taskId, itemId) {
         }
     }
     saveData();
+    showUndoToast(`🗑️ Removed "${removedTitle}"`, prevSnapshot);
 }
 
 function jumpToEditActionTask(taskId) {
@@ -1013,6 +1108,7 @@ function jumpToEditActionTask(taskId) {
 
 let editingAdHocState = null; // { dateStr, itemId }
 let quickCheckParentTargetId = null;
+
 
 function clearQuickCheckParentTarget() {
     quickCheckParentTargetId = null;
@@ -1087,7 +1183,7 @@ function saveQuickCheckItem() {
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
-        alert('Please enter a quick check title.');
+        showErrorToast('Please enter a quick check title.');
         return;
     }
 
@@ -1214,15 +1310,14 @@ function toggleAdHocChecklistItem(dateStr, itemId) {
     toggleLiveChecklistNode('adhoc', dateStr, '', itemId, dateStr, `today:adhoc:${dateStr}`, targetChecked);
 }
 
+
 function deleteAdHocChecklistItem(dateStr, itemId) {
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
     const found = findItemInTree(list, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Delete "${found.item.title}" and all sub-checklists inside it?`
-        : 'Delete this quick check item?';
-    if (!confirm(msg)) return;
+    const removedTitle = found.item.title || 'quick check';
+    const prevSnapshot = snapshotAppDataForUndo();
 
     removeItemFromTree(list, itemId);
     if (list.length === 0) {
@@ -1232,6 +1327,7 @@ function deleteAdHocChecklistItem(dateStr, itemId) {
         closeQuickCheckForm();
     }
     saveData();
+    showUndoToast(`🗑️ Deleted "${removedTitle}"`, prevSnapshot);
 }
 
 function toggleInspectorQuickCheckForm(forceShow = null) {
@@ -1260,7 +1356,7 @@ function saveInspectorQuickCheckItem(dateStr) {
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
-        alert('Please enter a quick check title.');
+        showErrorToast('Please enter a quick check title.');
         return;
     }
 
@@ -1405,7 +1501,6 @@ function updatePackItemScoreVisibility(isParentItem) {
             : '🎯 Count in Discipline Score';
     }
 }
-
 function clearPackItemParentTarget() {
     targetDraftPackParentId = null;
     const banner = document.getElementById('packItemParentBanner');
@@ -1552,7 +1647,7 @@ function saveDraftPackItem() {
     const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
-        alert('Please enter a checklist item title.');
+        showErrorToast('Please enter a checklist item title.');
         return;
     }
 
@@ -1566,7 +1661,7 @@ function saveDraftPackItem() {
         const sType = document.getElementById('packItemScheduleType')?.value || 'weekly';
         let monthDays = [];
         if (sType === 'weekly' && currentPackItemWeekdays.length === 0) {
-            alert('Please select at least one weekday for this item\'s custom schedule.');
+            showErrorToast('Please select at least one weekday for this item\'s custom schedule.');
             return;
         }
         if (sType === 'monthly') {
@@ -1575,7 +1670,7 @@ function saveDraftPackItem() {
                 raw.split(',').map(s => parseInt(s.trim(), 10)).filter(n => !isNaN(n) && n >= 1 && n <= 31)
             )).sort((a, b) => a - b);
             if (monthDays.length === 0) {
-                alert('Please enter valid days of the month (1–31) for this item\'s custom schedule.');
+                showErrorToast('Please enter valid days of the month (1–31) for this item\'s custom schedule.');
                 return;
             }
         }
@@ -1642,7 +1737,6 @@ function saveDraftPackItem() {
     closePackItemEntryBox();
     renderPackDraftItems();
 }
-
 function toggleDraftPackSubItemsMute(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -1658,7 +1752,6 @@ function toggleDraftPackSubItemsMute(itemId) {
     }
     renderPackDraftItems();
 }
-
 function toggleDraftPackItemDiscipline(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found) return;
@@ -1673,13 +1766,19 @@ function toggleDraftPackItemDiscipline(itemId) {
 function deleteDraftPackItem(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Remove "${found.item.title}" and all nested sub-checklists inside it?`
-        : 'Remove this checklist item from the pack?';
-    if (!confirm(msg)) return;
+    const title = found.item.title || 'item';
+    const backup = JSON.parse(JSON.stringify(currentPackDraftItems));
     removeItemFromTree(currentPackDraftItems, itemId);
     if (editingDraftPackItemId === itemId || targetDraftPackParentId === itemId) closePackItemEntryBox();
     renderPackDraftItems();
+    showQuickToast(`🗑️ Removed "${title}" from draft`, {
+        undoLabel: '↩ Undo',
+        duration: 5000,
+        onUndo: () => {
+            currentPackDraftItems = backup;
+            renderPackDraftItems();
+        }
+    });
 }
 
 function resetChecklistPackForm() {
@@ -1729,7 +1828,7 @@ function handleChecklistPackSubmit(e) {
 
     if (!name) return;
     if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
-        alert('Invalid hex color format. Please use a valid hex code like #10b981.');
+        showErrorToast('Invalid hex color format. Please use a valid hex code like #10b981.');
         return;
     }
 
@@ -1740,7 +1839,7 @@ function handleChecklistPackSubmit(e) {
     }
 
     if (currentPackDraftItems.length === 0) {
-        alert('Please add at least one checklist item to this pack.');
+        showErrorToast('Please add at least one checklist item to this pack.');
         return;
     }
 
@@ -1753,7 +1852,7 @@ function handleChecklistPackSubmit(e) {
         : [];
 
     if (type === 'weekly' && currentPackWeekdays.length === 0 && existingSpecificDates.length === 0) {
-        alert('Please select at least one weekday (Mon–Sun), or switch the pack rule to Calendar-Mapped Only.');
+        showErrorToast('Please select at least one weekday (Mon–Sun), or switch the pack rule to Calendar-Mapped Only.');
         return;
     }
 
@@ -1765,7 +1864,7 @@ function handleChecklistPackSubmit(e) {
             .filter(n => !isNaN(n) && n >= 1 && n <= 31);
         monthDays = Array.from(new Set(monthDays)).sort((a, b) => a - b);
         if (monthDays.length === 0 && existingSpecificDates.length === 0) {
-            alert('Please enter at least one valid day of the month (1–31), e.g. 1, 15.');
+            showErrorToast('Please enter at least one valid day of the month (1–31), e.g. 1, 15.');
             return;
         }
     }
@@ -1897,14 +1996,25 @@ function duplicateChecklistPack(packId) {
 }
 
 function deleteChecklistPack(packId) {
-    if (!confirm('Are you sure you want to delete this Checklist Pack?')) return;
     ensureChecklistCollections(appData);
-    appData.checklistPacks = appData.checklistPacks.filter(p => p.id !== packId);
-    if (editingPackId === packId) resetChecklistPackForm();
-    if (activeChecklistModalState && activeChecklistModalState.mode === 'pack' && activeChecklistModalState.packId === packId) {
-        closeBlockChecklistModal();
-    }
-    saveData();
+    const pack = appData.checklistPacks.find(p => p.id === packId);
+    if (!pack) return;
+    openConfirmModal({
+        title: `Delete Pack "${pack.name}"?`,
+        message: 'This will remove the Checklist Pack and its scheduled items. You can still Undo right after deleting.',
+        confirmText: 'Delete Pack',
+        danger: true,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.checklistPacks = appData.checklistPacks.filter(p => p.id !== packId);
+            if (editingPackId === packId) resetChecklistPackForm();
+            if (activeChecklistModalState && activeChecklistModalState.mode === 'pack' && activeChecklistModalState.packId === packId) {
+                closeBlockChecklistModal();
+            }
+            saveData();
+            showUndoToast(`🗑️ Deleted pack "${pack.name}"`, prevSnapshot);
+        }
+    });
 }
 
 function togglePackChecklistItem(packId, itemId, dateStr) {
@@ -1954,12 +2064,11 @@ function deletePackItemFromToday(packId, itemId) {
     if (!pack || !Array.isArray(pack.items)) return;
     const found = findItemInTree(pack.items, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Remove "${found.item.title}" and all sub-checklists inside it from the pack?`
-        : 'Remove this checklist item from the pack?';
-    if (!confirm(msg)) return;
+    const removedTitle = found.item.title || 'item';
+    const prevSnapshot = snapshotAppDataForUndo();
     removeItemFromTree(pack.items, itemId);
     saveData();
+    showUndoToast(`🗑️ Removed "${removedTitle}" from pack`, prevSnapshot);
 }
 
 function openPackChecklistModal(packId, initialFilter = 'all') {
@@ -1981,7 +2090,7 @@ function editPackItemFromModal(packId, itemId) {
 
 function pinPackToSelectedDates(packId, action = 'pin') {
     if (selectedDatesSet.size === 0) {
-        alert('Please select at least one date on the calendar first.');
+        showErrorToast('Please select at least one date on the calendar first.');
         return;
     }
     ensureChecklistCollections(appData);
@@ -2012,7 +2121,7 @@ function pinPackToSelectedDates(packId, action = 'pin') {
 
 function clearChecksOnSelectedDates(scope = 'packs') {
     if (selectedDatesSet.size === 0) {
-        alert('Please select at least one date on the calendar first.');
+        showErrorToast('Please select at least one date on the calendar first.');
         return;
     }
     ensureChecklistCollections(appData);
@@ -2034,7 +2143,7 @@ function clearChecksOnSelectedDates(scope = 'packs') {
 
 function assignIndividualCheckToSelectedDates() {
     if (selectedDatesSet.size === 0) {
-        alert('Please select at least one date on the calendar first.');
+        showErrorToast('Please select at least one date on the calendar first.');
         return;
     }
     const titleEl = document.getElementById('calIndCheckTitle');
@@ -2051,7 +2160,7 @@ function assignIndividualCheckToSelectedDates() {
     const countInDiscipline = discEl ? discEl.checked : true;
 
     if (!title) {
-        alert('Please enter a checklist title first.');
+        showErrorToast('Please enter a checklist title first.');
         titleEl.focus();
         return;
     }
@@ -2088,7 +2197,6 @@ function assignIndividualCheckToSelectedDates() {
     renderCalendarMatrix();
     showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
 }
-
 // ==========================================================================
 // V12: CALENDAR CHECKLIST DIRECTORY, SPOTLIGHT, DETACH & INLINE EDIT/MOVE
 // ==========================================================================
@@ -2190,26 +2298,22 @@ function detachAdHocCheckFromDate(dateStr, itemId) {
     const list = appData.adHocChecklists[dateStr] || [];
     const found = findItemInTree(list, itemId);
     if (!found) return;
-    if (hasSubItems(found.item) && !confirm(`Remove "${found.item.title}" and its sub-checklists from ${formatShortDateChip(dateStr)}?`)) {
-        return;
-    }
+    const removedTitle = found.item.title || 'check';
+    const prevSnapshot = snapshotAppDataForUndo();
 
     removeItemFromTree(list, itemId);
     if (list.length === 0) {
         delete appData.adHocChecklists[dateStr];
     }
     saveData();
-    showQuickToast(`Detached "${found.item.title}" from ${formatShortDateChip(dateStr)}`);
+    showUndoToast(`🗑️ Detached "${removedTitle}" from ${formatShortDateChip(dateStr)}`, prevSnapshot);
 }
 
 function deleteGroupedAdHocCheck(groupId) {
     const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
     if (!group) return;
     const count = group.occurrences.length;
-    const msg = count === 1
-        ? `Delete "${group.title}" from ${formatShortDateChip(group.occurrences[0].dateStr)}?`
-        : `Detach "${group.title}" from all ${count} dates?`;
-    if (!confirm(msg)) return;
+    const prevSnapshot = snapshotAppDataForUndo();
 
     group.occurrences.forEach(({ dateStr, item }) => {
         const list = appData.adHocChecklists[dateStr];
@@ -2224,12 +2328,12 @@ function deleteGroupedAdHocCheck(groupId) {
         calendarSpotlight = null;
     }
     saveData();
-    showQuickToast(`Removed "${group.title}" (${count} date${count === 1 ? '' : 's'})`);
+    showUndoToast(`🗑️ Removed "${group.title}" (${count} date${count === 1 ? '' : 's'})`, prevSnapshot);
 }
 
 function copyGroupedAdHocToSelectedDates(groupId) {
     if (selectedDatesSet.size === 0) {
-        alert('Please select at least one date on the calendar first.');
+        showErrorToast('Please select at least one date on the calendar first.');
         return;
     }
     const group = getGroupedAdHocChecklists().find(g => g.groupId === groupId);
@@ -2445,7 +2549,6 @@ function handleCalEditAdHocSubmit(e) {
         showQuickToast(`✅ Updated "${title}" on ${count} date(s)`);
     }
 }
-
 // --- Action Task -> Today's Quick Check Bridge (preserves nested sub-checklists!) ---
 function sendQueueTaskToTodayCheck(taskId) {
     const task = (appData.tasksQueue || []).find(t => t.id === taskId);
@@ -2511,6 +2614,35 @@ function setLogFormEditMode(isEditing) {
     if (modeBadge) {
         modeBadge.innerText = isEditing ? 'Editing / Assigning' : 'Primary Action';
     }
+}
+
+function setHistoryFilterType(type) {
+    historyFilterType = (type === 'partial' || type === 'tasks') ? type : 'all';
+    renderTasksTable();
+}
+
+function updateLogOverlapWarning() {
+    const warnEl = document.getElementById('logOverlapWarning');
+    if (!warnEl) return;
+    const fromVal = document.getElementById('logFromTime')?.value || '';
+    const toVal = document.getElementById('logToTime')?.value || '';
+    const overlaps = findOverlappingTimedLogs(fromVal, toVal, editingTaskId);
+
+    if (overlaps.length === 0) {
+        warnEl.classList.add('hidden');
+        warnEl.innerHTML = '';
+        return;
+    }
+
+    const first = overlaps[0];
+    const firstTitle = first.task.title || first.task.note || 'Existing log';
+    const extra = overlaps.length > 1 ? ` (+${overlaps.length - 1} more)` : '';
+    const firstTime = formatLogTimestampRange(first.task.from, first.task.to);
+
+    warnEl.innerHTML = `
+        <span>⚠️ Overlaps with <strong>"${escapeHtml(firstTitle)}"</strong> (${escapeHtml(firstTime)} • ${formatHours(first.overlapHrs)} overlap)${extra}. You can still save if intentional.</span>
+    `;
+    warnEl.classList.remove('hidden');
 }
 
 // --- Edit Existing Logged Task ---
@@ -2580,6 +2712,7 @@ function editLoggedTask(taskId, scheduleContext = null) {
         showLogContextBanner(`✏️ Editing "${task.title || 'time block'}" (${formatHours(totalHrs)}).`, true);
     }
 
+    updateLogOverlapWarning();
     document.getElementById('logSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -2609,7 +2742,7 @@ function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, bloc
         toVal = toLocalDatetimeString(new Date(progress.uncoveredGap.endMs));
     } else {
         let endDateStr = dateStr;
-        if (endTime === '00:00' && startTime !== '00:00') {
+        if ((endTime === '00:00' && startTime !== '00:00') || isOvernightBlock(startTime, endTime)) {
             const [y, m, d] = dateStr.split('-').map(Number);
             const nextDay = new Date(y, m - 1, d + 1);
             endDateStr = `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}`;
@@ -2666,6 +2799,7 @@ function prefillLogFromBlock(dateStr, startTime, endTime, categoryId, note, bloc
     }
 
     isLogPrefilledFromSchedule = true;
+    updateLogOverlapWarning();
     document.getElementById('logSection').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -2710,6 +2844,7 @@ function cancelLogForm() {
     if (splitSection) splitSection.classList.add('hidden');
     if (dynamicSplitRows) dynamicSplitRows.innerHTML = '';
     updateSplitMath();
+    updateLogOverlapWarning();
 
     if (isLogPrefilledFromSchedule) {
         isLogPrefilledFromSchedule = false;
@@ -2727,7 +2862,7 @@ function handleTenureSubmit(e) {
     const end = document.getElementById('endDate').value;
 
     if (new Date(end) <= new Date(start)) {
-        alert('End date must be after start date.');
+        showErrorToast('End date must be after start date.');
         return;
     }
 
@@ -2838,7 +2973,7 @@ function saveDraftSubcategory() {
     if (!inp) return;
     const name = inp.value.trim();
     if (!name) {
-        alert('Please enter a subcategory name.');
+        showErrorToast('Please enter a subcategory name.');
         return;
     }
 
@@ -2892,7 +3027,7 @@ function handleCategorySubmit(e) {
 
     if (!name) return;
     if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
-        alert('Invalid hex color format. Please use a valid hex code like #9333ea.');
+        showErrorToast('Invalid hex color format. Please use a valid hex code like #9333ea.');
         return;
     }
 
@@ -2997,7 +3132,7 @@ function editCategory(id) {
 
 function deleteCategory(id) {
     if (appData.categories.length <= 1) {
-        alert('You must keep at least one category.');
+        showErrorToast('You must keep at least one category.');
         return;
     }
 
@@ -3005,36 +3140,23 @@ function deleteCategory(id) {
     const fallbackCat = remainingCategories.find(c => c.id === 'cat-unassigned') || remainingCategories[0];
     const fallbackCatId = fallbackCat.id;
 
-    if (confirm(`Are you sure you want to delete this category? Any logs, tasks, or schedule blocks using it will be moved to "${fallbackCat.name}".`)) {
-        appData.categories = remainingCategories;
-        appData.tasks.forEach(t => {
-            if (t.categoryId === id) {
-                t.categoryId = fallbackCatId;
-                t.subcategoryId = 'sub_general';
-            }
-            if (Array.isArray(t.splits)) {
-                t.splits.forEach(s => {
-                    if (s.categoryId === id) {
-                        s.categoryId = fallbackCatId;
-                        s.subcategoryId = 'sub_general';
-                    }
-                });
-            }
-        });
-        (appData.tasksQueue || []).forEach(tq => {
-            if (tq.categoryId === id) {
-                tq.categoryId = fallbackCatId;
-                tq.subcategoryId = 'sub_general';
-            }
-        });
-        appData.templates.forEach(tpl => {
-            (tpl.blocks || []).forEach(b => {
-                if (b.categoryId === id) {
-                    b.categoryId = fallbackCatId;
-                    b.subcategoryId = 'sub_general';
+    const targetCat = appData.categories.find(c => c.id === id);
+    const targetName = targetCat ? targetCat.name : 'Category';
+    openConfirmModal({
+        title: `Delete Category "${targetName}"?`,
+        message: `Any logs, tasks, or schedule blocks using "${targetName}" will safely move to "${fallbackCat.name}".`,
+        confirmText: 'Delete Category',
+        danger: true,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.categories = remainingCategories;
+            appData.tasks.forEach(t => {
+                if (t.categoryId === id) {
+                    t.categoryId = fallbackCatId;
+                    t.subcategoryId = 'sub_general';
                 }
-                if (Array.isArray(b.splits)) {
-                    b.splits.forEach(s => {
+                if (Array.isArray(t.splits)) {
+                    t.splits.forEach(s => {
                         if (s.categoryId === id) {
                             s.categoryId = fallbackCatId;
                             s.subcategoryId = 'sub_general';
@@ -3042,14 +3164,37 @@ function deleteCategory(id) {
                     });
                 }
             });
-        });
-        (appData.checklistPacks || []).forEach(pack => {
-            if (pack.categoryId === id) pack.categoryId = '';
-        });
-        if (editingCategoryId === id) cancelCategoryEdit();
-        if (activeBreakdownModalCatId === id) closeCategoryBreakdownModal();
-        saveData();
-    }
+            (appData.tasksQueue || []).forEach(tq => {
+                if (tq.categoryId === id) {
+                    tq.categoryId = fallbackCatId;
+                    tq.subcategoryId = 'sub_general';
+                }
+            });
+            appData.templates.forEach(tpl => {
+                (tpl.blocks || []).forEach(b => {
+                    if (b.categoryId === id) {
+                        b.categoryId = fallbackCatId;
+                        b.subcategoryId = 'sub_general';
+                    }
+                    if (Array.isArray(b.splits)) {
+                        b.splits.forEach(s => {
+                            if (s.categoryId === id) {
+                                s.categoryId = fallbackCatId;
+                                s.subcategoryId = 'sub_general';
+                            }
+                        });
+                    }
+                });
+            });
+            (appData.checklistPacks || []).forEach(pack => {
+                if (pack.categoryId === id) pack.categoryId = '';
+            });
+            if (editingCategoryId === id) cancelCategoryEdit();
+            if (activeBreakdownModalCatId === id) closeCategoryBreakdownModal();
+            saveData();
+            showUndoToast(`🗑️ Deleted "${targetName}"`, prevSnapshot);
+        }
+    });
 }
 
 // ==========================================================================
@@ -3174,7 +3319,7 @@ function saveDraftTaskSubItem() {
     const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
-        alert('Please enter a sub-item title.');
+        showErrorToast('Please enter a sub-item title.');
         return;
     }
 
@@ -3221,7 +3366,6 @@ function saveDraftTaskSubItem() {
     closeTaskSubItemEntryBox();
     renderTaskDraftSubItems();
 }
-
 function toggleDraftTaskSubItemsMute(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -3237,7 +3381,6 @@ function toggleDraftTaskSubItemsMute(itemId) {
     }
     renderTaskDraftSubItems();
 }
-
 function toggleDraftTaskSubItemDiscipline(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found) return;
@@ -3252,15 +3395,21 @@ function toggleDraftTaskSubItemDiscipline(itemId) {
 function deleteDraftTaskSubItem(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Remove "${found.item.title}" and all nested sub-checklists inside it?`
-        : 'Remove this sub-checklist item?';
-    if (!confirm(msg)) return;
+    const title = found.item.title || 'sub-item';
+    const backup = JSON.parse(JSON.stringify(currentTaskDraftSubItems));
     removeItemFromTree(currentTaskDraftSubItems, itemId);
     if (editingDraftTaskSubId === itemId || targetDraftTaskSubParentId === itemId) {
         closeTaskSubItemEntryBox();
     }
     renderTaskDraftSubItems();
+    showQuickToast(`🗑️ Removed "${title}"`, {
+        undoLabel: '↩ Undo',
+        duration: 5000,
+        onUndo: () => {
+            currentTaskDraftSubItems = backup;
+            renderTaskDraftSubItems();
+        }
+    });
 }
 
 function handleQueueCategoryChange() {
@@ -3418,11 +3567,14 @@ function completeQueueTaskDirectly(id) {
 }
 
 function deleteQueueTask(id) {
-    if (confirm('Are you sure you want to delete this action task?')) {
-        appData.tasksQueue = (appData.tasksQueue || []).filter(t => t.id !== id);
-        if (editingQueueTaskId === id) cancelQueueTaskEdit();
-        saveData();
-    }
+    const task = (appData.tasksQueue || []).find(t => t.id === id);
+    if (!task) return;
+    const removedTitle = task.title || task.text || 'task';
+    const prevSnapshot = snapshotAppDataForUndo();
+    appData.tasksQueue = (appData.tasksQueue || []).filter(t => t.id !== id);
+    if (editingQueueTaskId === id) cancelQueueTaskEdit();
+    saveData();
+    showUndoToast(`🗑️ Deleted "${removedTitle}"`, prevSnapshot);
 }
 
 // --- Time Logging & Unlimited Split Handlers ---
@@ -3464,7 +3616,7 @@ function handleTaskSubmit(e) {
     const fDate = new Date(from);
     const tDate = new Date(to);
     if (isNaN(fDate) || isNaN(tDate) || tDate <= fDate) {
-        alert('Please enter valid start and end times (To Time must be after From Time).');
+        showErrorToast('Please enter valid start and end times (To Time must be after From Time).');
         return;
     }
 
@@ -3486,11 +3638,11 @@ function handleTaskSubmit(e) {
         });
 
         if (totalPct > 100.05) {
-            alert('Total split percentage cannot exceed 100%. Please adjust your durations or sliders.');
+            showErrorToast('Total split percentage cannot exceed 100%. Please adjust your durations or sliders.');
             return;
         }
         if (splits.length === 0) {
-            alert('Please allocate at least some time to one category split (or uncheck the Split option).');
+            showErrorToast('Please allocate at least some time to one category split (or uncheck the Split option).');
             return;
         }
     } else {
@@ -3556,15 +3708,9 @@ function deleteTask(id) {
     const taskLog = appData.tasks.find(t => t.id === id);
     if (!taskLog) return;
 
-    const logHeader = taskLog.title || taskLog.note || '';
+    const prevSnapshot = snapshotAppDataForUndo();
+    const logHeader = taskLog.title || taskLog.note || 'log';
     const isActionTaskLog = Boolean(taskLog.sourceTaskId) || logHeader.startsWith('[Completed Task] ');
-    const confirmMsg = isActionTaskLog
-        ? 'Delete this completed task permanently? (Click Cancel and use "↩ Revert" if you want it back in Action Tasks.)'
-        : 'Are you sure you want to delete this log permanently?';
-
-    if (!confirm(confirmMsg)) {
-        return;
-    }
 
     if (isActionTaskLog && Array.isArray(appData.tasksQueue)) {
         const originalTitle = logHeader.replace(/^\[Completed Task\]\s*/, '');
@@ -3582,15 +3728,14 @@ function deleteTask(id) {
 
     document.getElementById('logFromTime').value = '';
     saveData();
+    const cleanTitle = logHeader.replace(/^\[Completed Task\]\s*/, '');
+    showUndoToast(`🗑️ Deleted "${cleanTitle}"`, prevSnapshot);
 }
 
 function revertActionTaskLog(id) {
     const taskLog = appData.tasks.find(t => t.id === id);
     if (!taskLog) return;
-
-    if (!confirm('Revert this completed task back to your Action Tasks list?')) {
-        return;
-    }
+    const prevSnapshot = snapshotAppDataForUndo();
 
     const logHeader = taskLog.title || taskLog.note || '';
     const originalTitle = logHeader.replace(/^\[Completed Task\]\s*/, '');
@@ -3641,6 +3786,7 @@ function revertActionTaskLog(id) {
     if (activeLogDetailId === id) closeLogDetailModal();
     document.getElementById('logFromTime').value = '';
     saveData();
+    showUndoToast(`↩ Reverted "${originalTitle || 'task'}" to Action Tasks`, prevSnapshot);
 }
 
 // --- Search Input Clear Helpers ---
@@ -3662,13 +3808,25 @@ function clearSearchInput(inputId) {
 }
 
 function clearLogs() {
-    if (confirm('Are you sure you want to clear all logged time history?')) {
-        appData.tasks = [];
-        if (editingTaskId) cancelLogForm();
-        if (activeLogDetailId) closeLogDetailModal();
-        document.getElementById('logFromTime').value = '';
-        saveData();
+    if (!appData.tasks || appData.tasks.length === 0) {
+        showQuickToast('Logged history is already empty.');
+        return;
     }
+    openConfirmModal({
+        title: `Clear All ${appData.tasks.length} Logs?`,
+        message: 'This clears your logged time history. You will still have an Undo toast immediately after clearing.',
+        confirmText: 'Clear All Logs',
+        danger: true,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.tasks = [];
+            if (editingTaskId) cancelLogForm();
+            if (activeLogDetailId) closeLogDetailModal();
+            document.getElementById('logFromTime').value = '';
+            saveData();
+            showUndoToast('🗑️ Cleared all logged history', prevSnapshot);
+        }
+    });
 }
 
 // --- Schedule Template & Block Handlers ---
@@ -3685,7 +3843,7 @@ function handleTemplateSubmit(e) {
     const color = document.getElementById('tplColorHex').value.trim();
     if (!name) return;
     if (!/^#([0-9A-F]{3}){1,2}$/i.test(color)) {
-        alert('Invalid hex color format. Please use a valid hex code like #3b82f6.');
+        showErrorToast('Invalid hex color format. Please use a valid hex code like #3b82f6.');
         return;
     }
 
@@ -3744,17 +3902,27 @@ function duplicateTemplate(id) {
 }
 
 function deleteTemplate(id) {
-    if (confirm('Are you sure you want to delete this schedule template and its mappings?')) {
-        appData.templates = appData.templates.filter(t => t.id !== id);
-        for (let date in appData.dayMappings) {
-            if (appData.dayMappings[date] === id) delete appData.dayMappings[date];
+    const tpl = appData.templates.find(t => t.id === id);
+    if (!tpl) return;
+    openConfirmModal({
+        title: `Delete Template "${tpl.name}"?`,
+        message: 'This deletes the schedule template and unmaps it from any calendar dates. You can Undo right after.',
+        confirmText: 'Delete Template',
+        danger: true,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.templates = appData.templates.filter(t => t.id !== id);
+            for (let date in appData.dayMappings) {
+                if (appData.dayMappings[date] === id) delete appData.dayMappings[date];
+            }
+            if (editingTemplateId === id) cancelTemplateEdit();
+            if (editingBlockState && editingBlockState.tplId === id) cancelBlockEdit();
+            if (activeTemplateDetailId === id) closeTemplateDetailModal();
+            saveData();
+            renderCalendarMatrix();
+            showUndoToast(`🗑️ Deleted template "${tpl.name}"`, prevSnapshot);
         }
-        if (editingTemplateId === id) cancelTemplateEdit();
-        if (editingBlockState && editingBlockState.tplId === id) cancelBlockEdit();
-        if (activeTemplateDetailId === id) closeTemplateDetailModal();
-        saveData();
-        renderCalendarMatrix();
-    }
+    });
 }
 
 // --- Draft Recursive Checklist State for Template Block Form ---
@@ -3782,10 +3950,9 @@ function clearBlockChecklistParentTarget() {
 }
 
 function openChecklistEntryBoxForParent(parentId) {
-    isBlockDraftChecklistCollapsed = false;
+isBlockDraftChecklistCollapsed = false;
     openChecklistEntryBox(null, parentId);
 }
-
 function toggleDraftBlockSubItemsMute(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -3801,7 +3968,6 @@ function toggleDraftBlockSubItemsMute(itemId) {
     }
     renderBlockDraftChecklist();
 }
-
 function toggleDraftChecklistDiscipline(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found) return;
@@ -3904,7 +4070,7 @@ function saveDraftChecklistItem() {
     const countInDiscipline = discToggle ? discToggle.checked : true;
 
     if (!title) {
-        alert('Please enter a checklist title.');
+        showErrorToast('Please enter a checklist title.');
         return;
     }
 
@@ -3957,15 +4123,21 @@ function saveDraftChecklistItem() {
 function deleteDraftChecklistItem(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Delete "${found.item.title}" and all sub-checklists inside it?`
-        : 'Are you sure you want to delete this checklist item?';
-    if (!confirm(msg)) return;
+    const title = found.item.title || 'item';
+    const backup = JSON.parse(JSON.stringify(currentBlockDraftChecklist));
     removeItemFromTree(currentBlockDraftChecklist, itemId);
     if (editingDraftChecklistId === itemId || targetDraftBlockChkParentId === itemId) {
         closeChecklistEntryBox();
     }
     renderBlockDraftChecklist();
+    showQuickToast(`🗑️ Removed "${title}"`, {
+        undoLabel: '↩ Undo',
+        duration: 5000,
+        onUndo: () => {
+            currentBlockDraftChecklist = backup;
+            renderBlockDraftChecklist();
+        }
+    });
 }
 
 function toggleBlockSplitSection(checkbox) {
@@ -4023,7 +4195,7 @@ function handleBlockSubmit(e) {
     const isSplitEnabled = document.getElementById('enableBlockSplitToggle') && document.getElementById('enableBlockSplitToggle').checked;
 
     if (getBlockDurationMins(start, end) <= 0) {
-        alert('End time must be after start time (use 00:00 for midnight at the end of the day).');
+        showErrorToast('Start time and End time cannot be identical.');
         return;
     }
 
@@ -4050,11 +4222,11 @@ function handleBlockSubmit(e) {
         });
 
         if (totalPct > 100.05) {
-            alert('Total block split percentage cannot exceed 100%. Please adjust your durations or sliders.');
+            showErrorToast('Total block split percentage cannot exceed 100%. Please adjust your durations or sliders.');
             return;
         }
         if (splits.length === 0) {
-            alert('Please allocate at least some time to one split (or uncheck the Split option).');
+            showErrorToast('Please allocate at least some time to one split (or uncheck the Split option).');
             return;
         }
     } else {
@@ -4181,15 +4353,16 @@ function editBlock(tplId, blockId, focusChecklistId = null) {
 }
 
 function deleteBlock(tplId, blockId) {
-    if (confirm('Remove this hourly block from the template?')) {
-        const tpl = appData.templates.find(t => t.id === tplId);
-        if (!tpl || !tpl.blocks) return;
-        tpl.blocks = tpl.blocks.filter(b => b.id !== blockId);
-        if (editingBlockState && editingBlockState.tplId === tplId && editingBlockState.blockId === blockId) {
-            cancelBlockEdit();
-        }
-        saveData();
+    const tpl = appData.templates.find(t => t.id === tplId);
+    const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
+    if (!block) return;
+    const prevSnapshot = snapshotAppDataForUndo();
+    tpl.blocks = tpl.blocks.filter(b => b.id !== blockId);
+    if (editingBlockState && editingBlockState.tplId === tplId && editingBlockState.blockId === blockId) {
+        cancelBlockEdit();
     }
+    saveData();
+    showUndoToast(`🗑️ Removed block "${block.label}"`, prevSnapshot);
 }
 
 // --- Checklist Actions (Tree-Aware, Works for Today and Any Past/Selected Date) ---
@@ -4215,18 +4388,17 @@ function deleteChecklistItemFromToday(tplId, blockId, chkId) {
     if (!block || !block.checklist) return;
     const found = findItemInTree(block.checklist, chkId);
     if (!found) return;
-    const msg = hasSubItems(found.item)
-        ? `Remove "${found.item.title}" and all sub-checklists inside it from this template block?`
-        : 'Remove this item from the template checklist?';
-    if (!confirm(msg)) return;
+    const removedTitle = found.item.title || 'item';
+    const prevSnapshot = snapshotAppDataForUndo();
     removeItemFromTree(block.checklist, chkId);
     saveData();
+    showUndoToast(`🗑️ Removed "${removedTitle}"`, prevSnapshot);
 }
 
 // --- Calendar Selection & Template Mapping Handlers ---
 function assignSelectedDays(tplId) {
     if (selectedDatesSet.size === 0) {
-        alert('Please click and select at least one day in the calendar grid first.');
+        showErrorToast('Please click and select at least one day in the calendar grid first.');
         return;
     }
 
@@ -4453,15 +4625,21 @@ async function handleAuthSubmit(e) {
 
 function handleAccountButtonClick() {
     if (authSession && authSession.username) {
-        if (confirm(`Logged in as "${authSession.username}". Do you want to log out on this device?`)) {
-            authSession = null;
-            localStorage.removeItem('timeLedgerSession');
-            appData = getDefaultAppData();
-            updateAccountHeaderUI();
-            setSyncBadgeState('offline', '☁️ Logged Out');
-            renderApp();
-            document.getElementById('authModal').classList.remove('hidden');
-        }
+        openConfirmModal({
+            title: `Log Out of "${authSession.username}"?`,
+            message: 'Your data remains safely stored in the cloud. You can sign back in on this device anytime.',
+            confirmText: 'Log Out',
+            danger: true,
+            onConfirm: () => {
+                authSession = null;
+                localStorage.removeItem('timeLedgerSession');
+                appData = getDefaultAppData();
+                updateAccountHeaderUI();
+                setSyncBadgeState('offline', '☁️ Logged Out');
+                renderApp();
+                document.getElementById('authModal').classList.remove('hidden');
+            }
+        });
     } else {
         document.getElementById('authModal').classList.remove('hidden');
     }
@@ -4762,7 +4940,11 @@ let copiedChecklistItems = [];
 let pushChecklistMode = 'replace'; // 'replace' | 'append'
 let isPushModalOpen = false;
 
-function showQuickToast(message) {
+function snapshotAppDataForUndo() {
+    return JSON.parse(JSON.stringify(appData));
+}
+
+function showQuickToast(message, options = {}) {
     let toast = document.getElementById('quickToastEl');
     if (!toast) {
         toast = document.createElement('div');
@@ -4770,10 +4952,51 @@ function showQuickToast(message) {
         toast.className = 'quick-toast';
         document.body.appendChild(toast);
     }
-    toast.innerText = message;
+
+    toast.innerHTML = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.innerText = message;
+    toast.appendChild(msgSpan);
+
+    const hasUndo = typeof options.onUndo === 'function';
+    toast.classList.toggle('has-action', hasUndo);
+    toast.classList.toggle('is-error', Boolean(options.isError));
+
+    if (hasUndo) {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'toast-undo-btn';
+        undoBtn.innerText = options.undoLabel || 'Undo';
+        undoBtn.onclick = () => {
+            clearTimeout(toast._hideTimer);
+            toast.classList.remove('show');
+            options.onUndo();
+        };
+        toast.appendChild(undoBtn);
+    }
+
     toast.classList.add('show');
     clearTimeout(toast._hideTimer);
-    toast._hideTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+    const duration = options.duration || (hasUndo ? 5500 : 2600);
+    toast._hideTimer = setTimeout(() => toast.classList.remove('show'), duration);
+}
+
+function showErrorToast(message) {
+    showQuickToast(`⚠️ ${message}`, { isError: true, duration: 3600 });
+}
+
+function showUndoToast(message, prevSnapshot) {
+    showQuickToast(message, {
+        undoLabel: '↩ Undo',
+        duration: 5500,
+        onUndo: () => {
+            if (!prevSnapshot) return;
+            ensureChecklistCollections(prevSnapshot);
+            appData = prevSnapshot;
+            saveData();
+            showQuickToast('↩ Restored');
+        }
+    });
 }
 
 function showBlockCopyBanner(text) {
@@ -5069,9 +5292,8 @@ function applyPushChecklistToTargets() {
     closePushChecklistModal();
     showQuickToast(`✅ Updated checklist in ${updatedCount} block(s)`);
 }
-
 // ==========================================================================
-// V13/V14: CUSTOMIZABLE PANEL LAYOUT (ZERO-DETACH DIFFING + CROSS-TAB DRAG)
+// V13: CUSTOMIZABLE PANEL LAYOUT (DRAG TO REORDER & DROP ONTO NAVBAR TABS)
 // ==========================================================================
 
 const TAB_LABELS_MAP = {
@@ -5117,13 +5339,12 @@ function applyPanelLayoutToDom() {
 
         const panelIds = layout[tabId] || [];
 
-        // Keep Tasks subtab bar pinned at top only if misplaced
         const subtabBar = (tabId === 'tasks') ? document.getElementById('tasksSubtabBar') : null;
         if (subtabBar && subtabBar.parentElement === sec && sec.firstElementChild !== subtabBar) {
             sec.insertBefore(subtabBar, sec.firstChild);
         }
 
-        // Only detach/re-append panels when their parent or order actually changed (preserves all inner scroll positions)
+        // Only detach/re-append panels when their parent or order actually changed
         const currentIds = Array.from(sec.querySelectorAll(':scope > .layout-panel')).map(el => el.dataset.panelId);
         const needsReorder = currentIds.length !== panelIds.length
             || currentIds.some((id, idx) => id !== panelIds[idx]);
@@ -5187,8 +5408,8 @@ function toggleLayoutMode(forceState = null) {
     }
 
     applyPanelLayoutToDom();
-    if (!isLayoutMode && isPanelCurrentlyVisible('panel-calendar')) {
-        renderCalendarMatrix();
+    if (!isLayoutMode && typeof renderVisiblePanels === 'function') {
+        renderVisiblePanels();
     }
 }
 
@@ -5207,10 +5428,18 @@ function movePanelToTab(panelId, targetTabId) {
 }
 
 function resetPanelLayout() {
-    if (!confirm('Reset all panels back to their default tabs and order?')) return;
-    appData.panelLayout = null;
-    saveData();
-    showQuickToast('↺ Panel layout reset to default');
+    openConfirmModal({
+        title: 'Reset Panel Layout?',
+        message: 'Move all panels back to their default tabs and original order?',
+        confirmText: 'Reset Layout',
+        danger: false,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.panelLayout = null;
+            saveData();
+            showUndoToast('↺ Panel layout reset to default', prevSnapshot);
+        }
+    });
 }
 
 (function initPanelLayoutDragEngine() {
@@ -5370,7 +5599,6 @@ function resetPanelLayout() {
     document.addEventListener('pointerup', finishPanelDrag);
     document.addEventListener('pointercancel', finishPanelDrag);
 })();
-
 // ==========================================================================
 // DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
 // ==========================================================================
@@ -5398,13 +5626,17 @@ if (logSubSelectEl) {
 }
 
 ['logFromTime', 'logToTime'].forEach(inputId => {
-    document.getElementById(inputId).addEventListener('change', function () {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    el.addEventListener('change', function () {
         if (document.getElementById('enableSplitToggle').checked && typeof window.syncSplitInput === 'function') {
             document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
                 window.syncSplitInput(inp, idx, 'init');
             });
         }
+        updateLogOverlapWarning();
     });
+    el.addEventListener('input', updateLogOverlapWarning);
 });
 
 const blockCatSelectEl = document.getElementById('blockCategorySelect');
@@ -5446,6 +5678,26 @@ if (blockSubSelectEl) {
     }
 });
 
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(err => {
+            console.warn('Service worker registration skipped:', err);
+        });
+    });
+}
+
+// Restore active tab on reload instead of resetting to Today
+const initialTab = resolveInitialTab();
+history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
+
+// Initial local render + immediate cloud sync
+renderCategoryDraftSubcategories();
+renderTaskDraftSubItems();
+resetChecklistPackForm();
+switchTab(initialTab, false, null, true);
+renderApp();
+pullFromCloud();
+
 // Pressing Enter in inline sub-item / quick-check inputs saves that item instead of submitting the parent form
 document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey) return;
@@ -5471,26 +5723,6 @@ document.addEventListener('keydown', (e) => {
         inlineEnterActions[id]();
     }
 });
-
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => {
-            console.warn('Service worker registration skipped:', err);
-        });
-    });
-}
-
-// Restore active tab on reload instead of resetting to Today
-const initialTab = resolveInitialTab();
-history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
-
-// Initial local render + immediate cloud sync
-renderCategoryDraftSubcategories();
-renderTaskDraftSubItems();
-resetChecklistPackForm();
-switchTab(initialTab, false, null, true);
-renderApp();
-pullFromCloud();
 
 // Auto-pull latest data on tab focus and auto-sync when connection returns
 document.addEventListener('visibilitychange', () => {
@@ -5519,3 +5751,435 @@ setInterval(() => {
         renderTodayChecklists();
     }
 }, 60000);
+
+// ==========================================================================
+// V16: IN-APP CONFIRM MODAL (ZERO NATIVE BROWSER DIALOGS)
+// ==========================================================================
+
+let appConfirmModalState = null;
+
+function openConfirmModal({ title = 'Confirm Action', message = '', confirmText = 'Confirm', danger = true, onConfirm = null }) {
+    appConfirmModalState = { onConfirm };
+    const modal = document.getElementById('appConfirmModal');
+    const card = document.getElementById('appConfirmCard');
+    const titleEl = document.getElementById('appConfirmTitle');
+    const msgEl = document.getElementById('appConfirmMessage');
+    const okBtn = document.getElementById('appConfirmOkBtn');
+
+    if (card) card.style.borderTop = `4px solid ${danger ? '#f43f5e' : '#22d3ee'}`;
+    if (titleEl) titleEl.innerText = title;
+    if (msgEl) msgEl.innerText = message;
+    if (okBtn) {
+        okBtn.innerText = confirmText;
+        okBtn.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+    }
+    if (modal) modal.classList.remove('hidden');
+    pushModalHistory('appConfirm');
+}
+
+function closeConfirmModal(fromPopState = false) {
+    appConfirmModalState = null;
+    const modal = document.getElementById('appConfirmModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'appConfirm') {
+        history.back();
+    }
+}
+
+function handleAppConfirmBackdropClick(event) {
+    if (event.target && event.target.id === 'appConfirmModal') {
+        closeConfirmModal();
+    }
+}
+
+function executeConfirmModal() {
+    const fn = appConfirmModalState && appConfirmModalState.onConfirm;
+    closeConfirmModal();
+    if (typeof fn === 'function') fn();
+}
+
+// ==========================================================================
+// V16: PERSISTENT LIVE STOPWATCH & 1-TAP QUICK TIME CHIPS
+// ==========================================================================
+
+let _stopwatchTickInterval = null;
+
+function renderStopwatchUI() {
+    const elapsed = getStopwatchElapsedMs();
+    const formatted = formatStopwatchHMS(elapsed);
+
+    const displayEl = document.getElementById('stopwatchDisplay');
+    const barEl = document.getElementById('stopwatchBar');
+    const toggleBtn = document.getElementById('stopwatchToggleBtn');
+    const stopFillBtn = document.getElementById('stopwatchStopFillBtn');
+    const resetBtn = document.getElementById('stopwatchResetBtn');
+    const headerPill = document.getElementById('headerStopwatchPill');
+
+    if (displayEl) displayEl.innerText = formatted;
+    if (barEl) barEl.classList.toggle('is-running', Boolean(stopwatchState.running));
+    if (toggleBtn) {
+        if (stopwatchState.running) {
+            toggleBtn.innerText = '⏸ Pause';
+            toggleBtn.className = 'btn btn-amber btn-sm';
+        } else {
+            toggleBtn.innerText = elapsed > 0 ? '▶ Resume' : '▶ Start';
+            toggleBtn.className = 'btn btn-success btn-sm';
+        }
+    }
+    if (stopFillBtn) stopFillBtn.classList.toggle('hidden', elapsed < 1000);
+    if (resetBtn) resetBtn.classList.toggle('hidden', elapsed < 1000 && !stopwatchState.running);
+
+    if (headerPill) {
+        const showPill = stopwatchState.running || elapsed >= 1000;
+        headerPill.classList.toggle('hidden', !showPill);
+        headerPill.classList.toggle('is-paused', !stopwatchState.running && elapsed >= 1000);
+        headerPill.innerText = `${stopwatchState.running ? '🔴' : '⏸️'} ${formatted}`;
+    }
+}
+
+function ensureStopwatchTicker() {
+    if (_stopwatchTickInterval) {
+        clearInterval(_stopwatchTickInterval);
+        _stopwatchTickInterval = null;
+    }
+    if (stopwatchState.running) {
+        _stopwatchTickInterval = setInterval(renderStopwatchUI, 1000);
+    }
+}
+
+function toggleStopwatchRun() {
+    const now = Date.now();
+    if (stopwatchState.running) {
+        stopwatchState.elapsedMs = getStopwatchElapsedMs();
+        stopwatchState.running = false;
+        stopwatchState.startedAtMs = null;
+        showQuickToast('⏸️ Timer paused');
+    } else {
+        if (!stopwatchState.initialStartMs || (stopwatchState.elapsedMs || 0) === 0) {
+            stopwatchState.initialStartMs = now;
+        }
+        stopwatchState.running = true;
+        stopwatchState.startedAtMs = now;
+        showQuickToast('⏱️ Live timer started');
+    }
+    saveStopwatchState();
+    ensureStopwatchTicker();
+    renderStopwatchUI();
+}
+
+function stopAndFillStopwatch() {
+    const totalMs = getStopwatchElapsedMs();
+    const nowMs = Date.now();
+    const minDurationMs = Math.max(60000, totalMs); // At least 1 minute so datetime-local validates cleanly
+    const fromMs = nowMs - minDurationMs;
+
+    stopwatchState = { running: false, startedAtMs: null, elapsedMs: 0, initialStartMs: null };
+    saveStopwatchState();
+    ensureStopwatchTicker();
+    renderStopwatchUI();
+
+    const targetTab = getPanelCurrentTab('panel-log-form');
+    if (activeTabId !== targetTab) switchTab(targetTab);
+
+    const fromInput = document.getElementById('logFromTime');
+    const toInput = document.getElementById('logToTime');
+    if (fromInput) fromInput.value = toLocalDatetimeString(new Date(fromMs));
+    if (toInput) toInput.value = toLocalDatetimeString(new Date(nowMs));
+
+    if (document.getElementById('enableSplitToggle')?.checked && typeof window.syncSplitInput === 'function') {
+        document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
+            window.syncSplitInput(inp, idx, 'init');
+        });
+    }
+    updateLogOverlapWarning();
+
+    const logSec = document.getElementById('logSection');
+    if (logSec) logSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const titleEl = document.getElementById('logTitle');
+    if (titleEl && !titleEl.value.trim()) titleEl.focus();
+    showQuickToast(`⏱️ Filled ${formatHours(minDurationMs / 3600000)} from timer`);
+}
+
+function resetStopwatch() {
+    stopwatchState = { running: false, startedAtMs: null, elapsedMs: 0, initialStartMs: null };
+    saveStopwatchState();
+    ensureStopwatchTicker();
+    renderStopwatchUI();
+    showQuickToast('↺ Timer reset');
+}
+
+function jumpToStopwatch() {
+    const targetTab = getPanelCurrentTab('panel-log-form');
+    if (activeTabId !== targetTab) switchTab(targetTab);
+    const logSec = document.getElementById('logSection');
+    if (logSec) logSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function applyQuickLogTimeChip(action) {
+    const fromEl = document.getElementById('logFromTime');
+    const toEl = document.getElementById('logToTime');
+    if (!fromEl || !toEl) return;
+
+    const now = new Date();
+    if (action === 'last') {
+        const latest = getLatestTimedLog();
+        if (latest) {
+            fromEl.value = toLocalDatetimeString(latest.to);
+            showQuickToast('⏮ Snapped From Time to last log');
+        } else if (appData.tenure && appData.tenure.start) {
+            fromEl.value = appData.tenure.start;
+            showQuickToast('⏮ Snapped From Time to tenure start');
+        } else {
+            showErrorToast('No previous timed log found.');
+            return;
+        }
+    } else if (action === 'now') {
+        toEl.value = toLocalDatetimeString(now);
+        if (!fromEl.value) {
+            const latest = getLatestTimedLog();
+            fromEl.value = latest
+                ? toLocalDatetimeString(latest.to)
+                : toLocalDatetimeString(new Date(now.getTime() - 3600000));
+        }
+    } else {
+        const minsMap = { '15m': 15, '30m': 30, '1h': 60, '2h': 120 };
+        const addMins = minsMap[action] || 30;
+        let baseDate = fromEl.value ? new Date(fromEl.value) : null;
+        if (!baseDate || isNaN(baseDate)) {
+            baseDate = new Date(now.getTime() - addMins * 60000);
+            fromEl.value = toLocalDatetimeString(baseDate);
+        }
+        const currentTo = toEl.value ? new Date(toEl.value) : null;
+        const anchorMs = (currentTo && !isNaN(currentTo) && currentTo > baseDate)
+            ? currentTo.getTime()
+            : baseDate.getTime();
+        toEl.value = toLocalDatetimeString(new Date(anchorMs + addMins * 60000));
+    }
+
+    if (document.getElementById('enableSplitToggle')?.checked && typeof window.syncSplitInput === 'function') {
+        document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
+            window.syncSplitInput(inp, idx, 'init');
+        });
+    }
+    updateLogOverlapWarning();
+}
+
+// ==========================================================================
+// V16: COMPLETED ACTION TASKS ARCHIVE HANDLERS
+// ==========================================================================
+
+function setActionTasksViewMode(mode) {
+    actionTasksViewMode = (mode === 'completed') ? 'completed' : 'pending';
+    renderTaskQueueList();
+}
+
+function restoreCompletedQueueTask(taskId) {
+    const task = (appData.tasksQueue || []).find(t => t.id === taskId);
+    if (!task) return;
+    const prevSnapshot = snapshotAppDataForUndo();
+    syncActionTaskCompletionRecord(task, false, getLocalDateKey());
+    if (hasSubItems(task)) {
+        toggleTreeNodeDoState(task, false, { mode: 'boolean' });
+    }
+    saveData();
+    showUndoToast(`↩ Restored "${task.title || task.text}" to Pending`, prevSnapshot);
+}
+
+function clearCompletedActionTasks() {
+    const completedCount = (appData.tasksQueue || []).filter(t => t.completed).length;
+    if (completedCount === 0) return;
+    openConfirmModal({
+        title: `Clear ${completedCount} Completed Task${completedCount === 1 ? '' : 's'}?`,
+        message: 'Removes completed tasks from the archive list. Your past Logged History entries remain untouched.',
+        confirmText: 'Clear Completed',
+        danger: true,
+        onConfirm: () => {
+            const prevSnapshot = snapshotAppDataForUndo();
+            appData.tasksQueue = (appData.tasksQueue || []).filter(t => !t.completed);
+            saveData();
+            showUndoToast(`🗑️ Cleared ${completedCount} completed task(s)`, prevSnapshot);
+        }
+    });
+}
+
+// ==========================================================================
+// V16: TENURE ANALYSIS REPORT MODAL HANDLERS
+// ==========================================================================
+
+let isTenureReportOpen = false;
+
+function openTenureReportModal() {
+    isTenureReportOpen = true;
+    const modal = document.getElementById('tenureReportModal');
+    if (modal) modal.classList.remove('hidden');
+    renderTenureReportModalContent();
+    pushModalHistory('tenureReport');
+}
+
+function closeTenureReportModal(fromPopState = false) {
+    isTenureReportOpen = false;
+    const modal = document.getElementById('tenureReportModal');
+    if (modal) modal.classList.add('hidden');
+    if (!fromPopState && history.state && history.state.modal === 'tenureReport') {
+        history.back();
+    }
+}
+
+function handleTenureReportBackdropClick(event) {
+    if (event.target && event.target.id === 'tenureReportModal') {
+        closeTenureReportModal();
+    }
+}
+
+function openDayFromReport(dateStr) {
+    if (!dateStr) return;
+    closeAllModalsForNav();
+    openDayInspectorModal(dateStr);
+}
+
+// ==========================================================================
+// V16: JSON BACKUP EXPORT / IMPORT & CSV LOG EXPORT
+// ==========================================================================
+
+function triggerDownloadFile(filename, contentStr, mimeType) {
+    const blob = new Blob([contentStr], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportAppDataJson() {
+    ensureChecklistCollections(appData);
+    const stamp = getLocalDateKey();
+    const payload = {
+        exportedAt: new Date().toISOString(),
+        app: 'Time Ledger',
+        version: 'v16',
+        data: appData
+    };
+    triggerDownloadFile(
+        `time-ledger-backup-${stamp}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json'
+    );
+    showQuickToast(`💾 Downloaded backup (${stamp})`);
+}
+
+function triggerImportAppDataJson() {
+    const inp = document.getElementById('importJsonFileInput');
+    if (inp) {
+        inp.value = '';
+        inp.click();
+    }
+}
+
+function handleImportAppDataJson(event) {
+    const file = event && event.target && event.target.files ? event.target.files[0] : null;
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+        const parsed = safeJsonParse(String(reader.result || ''), null);
+        const imported = (parsed && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+
+        if (
+            !imported
+            || typeof imported !== 'object'
+            || !Array.isArray(imported.categories)
+            || !Array.isArray(imported.tasks)
+            || !Array.isArray(imported.templates)
+        ) {
+            showErrorToast('Invalid Time Ledger backup file.');
+            return;
+        }
+
+        openConfirmModal({
+            title: 'Restore Backup File?',
+            message: `Replace current local & cloud data with "${file.name}" (${imported.tasks.length} logs, ${imported.templates.length} templates, ${imported.categories.length} categories)? You can Undo immediately after.`,
+            confirmText: 'Restore Backup',
+            danger: false,
+            onConfirm: () => {
+                const prevSnapshot = snapshotAppDataForUndo();
+                ensureChecklistCollections(imported);
+                if (!imported.tenure || typeof imported.tenure !== 'object') imported.tenure = { start: '', end: '' };
+                if (!imported.dayMappings || typeof imported.dayMappings !== 'object') imported.dayMappings = {};
+                if (!Array.isArray(imported.tasksQueue)) imported.tasksQueue = [];
+
+                appData = imported;
+                saveData();
+                showUndoToast(`✅ Restored backup "${file.name}"`, prevSnapshot);
+            }
+        });
+    };
+    reader.onerror = () => showErrorToast('Could not read the selected file.');
+    reader.readAsText(file);
+}
+
+function escapeCsvCell(val) {
+    const str = String(val ?? '');
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+function exportLogsToCsv() {
+    const tasks = [...(appData.tasks || [])].sort((a, b) => new Date(b.from) - new Date(a.from));
+    if (tasks.length === 0) {
+        showErrorToast('No logs to export yet.');
+        return;
+    }
+
+    const headers = ['Date', 'From', 'To', 'Total Hours', 'Allocated Hours', 'Unallocated Hours', 'Primary Category', 'Splits Breakdown', 'Title', 'Description'];
+    const rows = [headers.map(escapeCsvCell).join(',')];
+
+    tasks.forEach(t => {
+        const f = new Date(t.from);
+        const to = new Date(t.to);
+        const isPoint = (t.from === t.to);
+        const totalHrs = isPoint ? 0 : Math.max(0, (to - f) / 3600000);
+        const allocPct = isPoint ? 100 : getTaskAllocatedPct(t);
+        const allocHrs = totalHrs * (allocPct / 100);
+        const unallocHrs = Math.max(0, totalHrs - allocHrs);
+
+        const activeSplits = Array.isArray(t.splits)
+            ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
+            : [{ categoryId: t.categoryId, subcategoryId: t.subcategoryId || 'sub_general', percentage: 100 }];
+
+        const primaryCat = appData.categories.find(c => c.id === (activeSplits[0]?.categoryId || t.categoryId))?.name || 'Unknown';
+        const splitsSummary = activeSplits.map(s => {
+            const c = appData.categories.find(x => x.id === s.categoryId);
+            const cName = c ? c.name : 'Unknown';
+            const subObj = c ? getCategorySubcategories(c).find(sb => sb.id === (s.subcategoryId || 'sub_general')) : null;
+            const sName = subObj && subObj.id !== 'sub_general' ? ` > ${subObj.name}` : '';
+            return `${cName}${sName} (${Number((parseFloat(s.percentage) || 0).toFixed(1))}%)`;
+        }).join(' | ');
+
+        const dateKey = !isNaN(f) ? getLocalDateKey(f) : '';
+        rows.push([
+            dateKey,
+            t.from || '',
+            t.to || '',
+            totalHrs.toFixed(2),
+            allocHrs.toFixed(2),
+            unallocHrs.toFixed(2),
+            primaryCat,
+            splitsSummary,
+            t.title || '',
+            t.note || ''
+        ].map(escapeCsvCell).join(','));
+    });
+
+    const stamp = getLocalDateKey();
+    triggerDownloadFile(`time-ledger-logs-${stamp}.csv`, rows.join('\n'), 'text/csv;charset=utf-8;');
+    showQuickToast(`📊 Exported ${tasks.length} log(s) to CSV`);
+}
+
+// Initialize Persistent Live Stopwatch UI on load
+renderStopwatchUI();
+ensureStopwatchTicker();

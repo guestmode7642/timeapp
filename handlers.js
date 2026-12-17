@@ -389,14 +389,14 @@ function prefillLogFromDayInspector(dateStr, startTime, endTime, categoryId, fal
 
     closeAllModalsForNav();
     setActiveViewDate(dateStr);
-    switchTab('dashboard');
+    switchTab(getPanelCurrentTab('panel-log-form'));
     prefillLogFromBlock(dateStr, startTime, endTime, categoryId, resolvedLabel, blockId);
 }
 
 function prefillBlankLogForDate(dateStr) {
     closeAllModalsForNav();
     setActiveViewDate(dateStr);
-    switchTab('dashboard');
+    switchTab(getPanelCurrentTab('panel-log-form'));
 
     editingTaskId = null;
     isLogPrefilledFromSchedule = false;
@@ -2650,8 +2650,9 @@ function editLoggedTask(taskId, scheduleContext = null) {
     const task = appData.tasks.find(t => t.id === taskId);
     if (!task || task.from === task.to) return;
 
-    if (activeTabId !== 'dashboard') {
-        switchTab('dashboard');
+    const logTab = getPanelCurrentTab('panel-log-form');
+    if (activeTabId !== logTab) {
+        switchTab(logTab);
     }
 
     editingTaskId = task.id;
@@ -3702,6 +3703,7 @@ function handleTaskSubmit(e) {
     const latestTimed = getLatestTimedLog();
     document.getElementById('logFromTime').value = latestTimed ? toLocalDatetimeString(latestTimed.to) : to;
     populateSubcategorySelect(document.getElementById('logSubcategory'), document.getElementById('logCategory').value);
+    updateLogOverlapWarning();
 }
 
 function deleteTask(id) {
@@ -4603,7 +4605,7 @@ async function handleAuthSubmit(e) {
             appData = result.data;
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
         } else {
-            const existingUserLocal = JSON.parse(localStorage.getItem(getActiveStorageKey()));
+            const existingUserLocal = safeJsonParse(localStorage.getItem(getActiveStorageKey()), null);
             appData = existingUserLocal || getDefaultAppData();
             ensureChecklistCollections(appData);
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));

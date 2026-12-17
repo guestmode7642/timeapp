@@ -4341,3 +4341,33 @@ body.is-layout-mode .nav-btn.is-drop-target {
         padding: 0.36rem 0.58rem;
     }
 }
+
+/* ==========================================================================
+   V16.1 PATCH: LAYERED MODAL Z-INDEX STACKING & MOBILE HEADER WRAP
+   ========================================================================== */
+
+#avoidSlipModal,
+#quickSubItemModal,
+#calEditAdHocModal {
+    z-index: 120;
+}
+
+#appConfirmModal {
+    z-index: 140;
+}
+
+#authModal {
+    z-index: 150;
+}
+
+@media (max-width: 959px) {
+    .header-top-row {
+        flex-wrap: wrap;
+        gap: 0.6rem;
+    }
+
+    .header-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+}

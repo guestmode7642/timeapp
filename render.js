@@ -3119,7 +3119,7 @@ function renderDayInspectorModalContent() {
                 <div style="min-width:0; flex:1;">
                     <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
                         <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
-                        <span class="font-mono" style="font-size:0.78rem; color:var(--accent-cyan); font-weight:800;">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
+                        <span class="font-mono" style="font-size:0.78rem; color:var(--accent-cyan); font-weight:800;">${escapeHtml(formatBlockTimeLabel(b.start, b.end))}</span>
                         <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(b.label)}</strong>
                     </div>
                     <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.15rem;">
@@ -4115,7 +4115,7 @@ function renderTodayChecklists() {
                             <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${escapeHtml(block.label)}</span>
                             ${isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
                         </div>
-                        <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${escapeHtml(block.start)} ➔ ${escapeHtml(block.end)}</div>
+                        <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${escapeHtml(formatBlockTimeLabel(block.start, block.end))}</div>
                     </div>
                     <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')"
                         title="Open full checklist"
@@ -4289,7 +4289,7 @@ function renderBlockChecklistModalContent() {
 
     document.getElementById('chkModalDot').style.backgroundColor = cat.color;
     document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
-    document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
+    document.getElementById('chkModalSub').innerText = `⏰ ${formatBlockTimeLabel(block.start, block.end)} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
     document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
 
     const livePill = document.getElementById('chkModalLivePill');
@@ -4618,7 +4618,7 @@ function renderTemplateDetailModalContent() {
             <div class="tpl-detail-block-head">
                 <div style="min-width:0;">
                     <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                        <span class="time-pill">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
+                        <span class="time-pill">${escapeHtml(formatBlockTimeLabel(b.start, b.end))}</span>
                         <span class="font-mono" style="font-size:0.82rem; font-weight:800; color:#d8b4fe;">${formatHours(durHrs)}</span>
                         <span style="font-size:0.98rem; font-weight:800; color:#fff;">${escapeHtml(b.label)}</span>
                     </div>

@@ -1,18 +1,25 @@
-const CACHE_NAME = 'time-ledger-pwa-v18';
+const CACHE_NAME = 'time-ledger-pwa-v19';
 const APP_SHELL = [
     '/',
     '/index.html',
-    '/styles.css?v=13',
-    '/state.js?v=13',
-    '/render.js?v=13',
-    '/handlers.js?v=13',
+    '/styles.css?v=14',
+    '/state.js?v=14',
+    '/render.js?v=14',
+    '/handlers.js?v=14',
     '/manifest.json?v=4'
+];
+const OPTIONAL_ASSETS = [
+    '/icon-192.png',
+    '/icon-512.png'
 ];
 
 self.addEventListener('install', event => {
     self.skipWaiting();
     event.waitUntil(
-        caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL))
+        caches.open(CACHE_NAME).then(async cache => {
+            await cache.addAll(APP_SHELL);
+            await Promise.allSettled(OPTIONAL_ASSETS.map(url => cache.add(url)));
+        })
     );
 });
 

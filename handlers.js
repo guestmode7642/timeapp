@@ -1,5 +1,5 @@
 // ==========================================================================
-// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V9 — RECURSIVE SUB-CHECKLISTS)
+// EVENT HANDLERS, CRUD ACTIONS & INITIALIZATION (V14 — ZERO-JUMP STABILITY)
 // ==========================================================================
 
 // --- Tab Navigation, Refresh Persistence & Mobile Back-Gesture / Escape History ---
@@ -21,9 +21,31 @@ function resolveInitialTab() {
     return 'dashboard';
 }
 
+function syncModalBodyLock() {
+    const hasOpenModal = Boolean(document.querySelector('.modal-backdrop:not(.hidden)'));
+    document.body.classList.toggle('modal-open', hasOpenModal);
+}
+
+(function initModalBodyLockObserver() {
+    const observer = new MutationObserver(syncModalBodyLock);
+    document.querySelectorAll('.modal-backdrop').forEach(el => {
+        observer.observe(el, { attributes: true, attributeFilter: ['class'] });
+    });
+    syncModalBodyLock();
+})();
+
 function pushModalHistory(modalName) {
     if (!history.state || history.state.modal !== modalName) {
         history.pushState({ tab: activeTabId, modal: modalName }, '', `#${activeTabId}-${modalName}`);
+    }
+}
+
+function closeAllModalsForNav() {
+    while (closeTopModal(true)) {
+        // Closes every open modal without firing async history.back() calls
+    }
+    if (history.state && history.state.modal) {
+        history.replaceState({ tab: activeTabId, modal: null }, '', `#${activeTabId}`);
     }
 }
 
@@ -334,7 +356,7 @@ function stepDayInspectorDate(deltaDays) {
 function openInspectorDateInTodayTab() {
     if (!activeDayInspectorDateStr) return;
     const targetDate = activeDayInspectorDateStr;
-    closeDayInspectorModal();
+    closeAllModalsForNav();
     setActiveViewDate(targetDate);
     switchTab('dashboard');
 }
@@ -348,14 +370,14 @@ function prefillLogFromDayInspector(dateStr, startTime, endTime, categoryId, fal
         if (block && block.label) resolvedLabel = block.label;
     }
 
-    closeDayInspectorModal();
+    closeAllModalsForNav();
     setActiveViewDate(dateStr);
     switchTab('dashboard');
     prefillLogFromBlock(dateStr, startTime, endTime, categoryId, resolvedLabel, blockId);
 }
 
 function prefillBlankLogForDate(dateStr) {
-    closeDayInspectorModal();
+    closeAllModalsForNav();
     setActiveViewDate(dateStr);
     switchTab('dashboard');
 
@@ -398,7 +420,7 @@ function prefillBlankLogForDate(dateStr) {
 }
 
 function editLogFromDayInspector(taskId) {
-    closeDayInspectorModal();
+    closeAllModalsForNav();
     editLoggedTask(taskId);
 }
 
@@ -992,7 +1014,6 @@ function jumpToEditActionTask(taskId) {
 let editingAdHocState = null; // { dateStr, itemId }
 let quickCheckParentTargetId = null;
 
-
 function clearQuickCheckParentTarget() {
     quickCheckParentTargetId = null;
     const banner = document.getElementById('quickCheckParentBanner');
@@ -1193,7 +1214,6 @@ function toggleAdHocChecklistItem(dateStr, itemId) {
     toggleLiveChecklistNode('adhoc', dateStr, '', itemId, dateStr, `today:adhoc:${dateStr}`, targetChecked);
 }
 
-
 function deleteAdHocChecklistItem(dateStr, itemId) {
     ensureChecklistCollections(appData);
     const list = appData.adHocChecklists[dateStr] || [];
@@ -1385,6 +1405,7 @@ function updatePackItemScoreVisibility(isParentItem) {
             : '🎯 Count in Discipline Score';
     }
 }
+
 function clearPackItemParentTarget() {
     targetDraftPackParentId = null;
     const banner = document.getElementById('packItemParentBanner');
@@ -1621,6 +1642,7 @@ function saveDraftPackItem() {
     closePackItemEntryBox();
     renderPackDraftItems();
 }
+
 function toggleDraftPackSubItemsMute(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -1636,6 +1658,7 @@ function toggleDraftPackSubItemsMute(itemId) {
     }
     renderPackDraftItems();
 }
+
 function toggleDraftPackItemDiscipline(itemId) {
     const found = findItemInTree(currentPackDraftItems, itemId);
     if (!found) return;
@@ -1948,7 +1971,7 @@ function openPackChecklistModal(packId, initialFilter = 'all') {
 }
 
 function editPackItemFromModal(packId, itemId) {
-    closeBlockChecklistModal();
+    closeAllModalsForNav();
     jumpToEditPackItem(packId, itemId);
 }
 
@@ -2065,6 +2088,7 @@ function assignIndividualCheckToSelectedDates() {
     renderCalendarMatrix();
     showQuickToast(`✅ Added "${title}" to ${count} date(s)`);
 }
+
 // ==========================================================================
 // V12: CALENDAR CHECKLIST DIRECTORY, SPOTLIGHT, DETACH & INLINE EDIT/MOVE
 // ==========================================================================
@@ -2421,6 +2445,7 @@ function handleCalEditAdHocSubmit(e) {
         showQuickToast(`✅ Updated "${title}" on ${count} date(s)`);
     }
 }
+
 // --- Action Task -> Today's Quick Check Bridge (preserves nested sub-checklists!) ---
 function sendQueueTaskToTodayCheck(taskId) {
     const task = (appData.tasksQueue || []).find(t => t.id === taskId);
@@ -3196,6 +3221,7 @@ function saveDraftTaskSubItem() {
     closeTaskSubItemEntryBox();
     renderTaskDraftSubItems();
 }
+
 function toggleDraftTaskSubItemsMute(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -3211,6 +3237,7 @@ function toggleDraftTaskSubItemsMute(itemId) {
     }
     renderTaskDraftSubItems();
 }
+
 function toggleDraftTaskSubItemDiscipline(itemId) {
     const found = findItemInTree(currentTaskDraftSubItems, itemId);
     if (!found) return;
@@ -3526,8 +3553,27 @@ function handleTaskSubmit(e) {
 }
 
 function deleteTask(id) {
-    if (!confirm('Are you sure you want to delete this log permanently?')) {
+    const taskLog = appData.tasks.find(t => t.id === id);
+    if (!taskLog) return;
+
+    const logHeader = taskLog.title || taskLog.note || '';
+    const isActionTaskLog = Boolean(taskLog.sourceTaskId) || logHeader.startsWith('[Completed Task] ');
+    const confirmMsg = isActionTaskLog
+        ? 'Delete this completed task permanently? (Click Cancel and use "↩ Revert" if you want it back in Action Tasks.)'
+        : 'Are you sure you want to delete this log permanently?';
+
+    if (!confirm(confirmMsg)) {
         return;
+    }
+
+    if (isActionTaskLog && Array.isArray(appData.tasksQueue)) {
+        const originalTitle = logHeader.replace(/^\[Completed Task\]\s*/, '');
+        appData.tasksQueue = appData.tasksQueue.filter(tq => {
+            if (!tq.completed) return true;
+            if (taskLog.sourceTaskId && tq.id === taskLog.sourceTaskId) return false;
+            if (!taskLog.sourceTaskId && (tq.title === originalTitle || tq.text === originalTitle)) return false;
+            return true;
+        });
     }
 
     appData.tasks = appData.tasks.filter(t => t.id !== id);
@@ -3736,9 +3782,10 @@ function clearBlockChecklistParentTarget() {
 }
 
 function openChecklistEntryBoxForParent(parentId) {
-isBlockDraftChecklistCollapsed = false;
+    isBlockDraftChecklistCollapsed = false;
     openChecklistEntryBox(null, parentId);
 }
+
 function toggleDraftBlockSubItemsMute(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found || !hasSubItems(found.item)) return;
@@ -3754,6 +3801,7 @@ function toggleDraftBlockSubItemsMute(itemId) {
     }
     renderBlockDraftChecklist();
 }
+
 function toggleDraftChecklistDiscipline(itemId) {
     const found = findItemInTree(currentBlockDraftChecklist, itemId);
     if (!found) return;
@@ -4279,7 +4327,7 @@ function handleTemplateDetailBackdropClick(event) {
 }
 
 function editBlockFromTemplateModal(tplId, blockId) {
-    closeTemplateDetailModal();
+    closeAllModalsForNav();
     switchTab(getPanelCurrentTab('panel-schedule-templates'));
     editBlock(tplId, blockId);
 }
@@ -4320,7 +4368,7 @@ function handleChecklistModalBackdropClick(event) {
 }
 
 function editChecklistItemFromModal(tplId, blockId, chkId) {
-    closeBlockChecklistModal();
+    closeAllModalsForNav();
     jumpToEditChecklistItem(tplId, blockId, chkId);
 }
 
@@ -5021,8 +5069,9 @@ function applyPushChecklistToTargets() {
     closePushChecklistModal();
     showQuickToast(`✅ Updated checklist in ${updatedCount} block(s)`);
 }
+
 // ==========================================================================
-// V13: CUSTOMIZABLE PANEL LAYOUT (DRAG TO REORDER & DROP ONTO NAVBAR TABS)
+// V13/V14: CUSTOMIZABLE PANEL LAYOUT (ZERO-DETACH DIFFING + CROSS-TAB DRAG)
 // ==========================================================================
 
 const TAB_LABELS_MAP = {
@@ -5035,12 +5084,15 @@ const TAB_LABELS_MAP = {
 function ensurePanelDragBar(panelEl, panelId, currentTabId) {
     if (!panelEl || !PANEL_REGISTRY[panelId]) return;
     let bar = panelEl.querySelector(':scope > .layout-drag-bar');
+    if (bar && bar.dataset.tabId === currentTabId) return;
+
     if (!bar) {
         bar = document.createElement('div');
         bar.className = 'layout-drag-bar';
         panelEl.insertBefore(bar, panelEl.firstChild);
     }
 
+    bar.dataset.tabId = currentTabId;
     const optionsHtml = TAB_ORDER.map(tid =>
         `<option value="${tid}" ${tid === currentTabId ? 'selected' : ''}>Tab: ${TAB_LABELS_MAP[tid]}</option>`
     ).join('');
@@ -5063,29 +5115,43 @@ function applyPanelLayoutToDom() {
         const sec = document.getElementById(`tab-${tabId}`);
         if (!sec) return;
 
-        // Clean any old empty-tab placeholder
-        const oldEmpty = sec.querySelector(':scope > .layout-empty-tab-drop');
-        if (oldEmpty) oldEmpty.remove();
+        const panelIds = layout[tabId] || [];
 
-        // Keep Tasks subtab bar pinned at top of tab-tasks
+        // Keep Tasks subtab bar pinned at top only if misplaced
         const subtabBar = (tabId === 'tasks') ? document.getElementById('tasksSubtabBar') : null;
-        if (subtabBar && subtabBar.parentElement === sec) {
+        if (subtabBar && subtabBar.parentElement === sec && sec.firstElementChild !== subtabBar) {
             sec.insertBefore(subtabBar, sec.firstChild);
         }
 
-        const panelIds = layout[tabId] || [];
-        panelIds.forEach(pid => {
-            const el = document.querySelector(`[data-panel-id="${pid}"]`);
-            if (!el) return;
-            ensurePanelDragBar(el, pid, tabId);
-            sec.appendChild(el);
-        });
+        // Only detach/re-append panels when their parent or order actually changed (preserves all inner scroll positions)
+        const currentIds = Array.from(sec.querySelectorAll(':scope > .layout-panel')).map(el => el.dataset.panelId);
+        const needsReorder = currentIds.length !== panelIds.length
+            || currentIds.some((id, idx) => id !== panelIds[idx]);
 
+        if (needsReorder) {
+            panelIds.forEach(pid => {
+                const el = document.querySelector(`[data-panel-id="${pid}"]`);
+                if (!el) return;
+                ensurePanelDragBar(el, pid, tabId);
+                sec.appendChild(el);
+            });
+        } else if (isLayoutMode) {
+            panelIds.forEach(pid => {
+                const el = document.querySelector(`[data-panel-id="${pid}"]`);
+                if (el) ensurePanelDragBar(el, pid, tabId);
+            });
+        }
+
+        const oldEmpty = sec.querySelector(':scope > .layout-empty-tab-drop');
         if (isLayoutMode && panelIds.length === 0) {
-            const placeholder = document.createElement('div');
-            placeholder.className = 'layout-empty-tab-drop';
-            placeholder.innerText = `No panels in ${TAB_LABELS_MAP[tabId]} — drag a panel onto the "${TAB_LABELS_MAP[tabId]}" navbar button or use its Tab dropdown to place one here.`;
-            sec.appendChild(placeholder);
+            if (!oldEmpty) {
+                const placeholder = document.createElement('div');
+                placeholder.className = 'layout-empty-tab-drop';
+                placeholder.innerText = `No panels in ${TAB_LABELS_MAP[tabId]} — drag a panel onto the "${TAB_LABELS_MAP[tabId]}" navbar button or use its Tab dropdown to place one here.`;
+                sec.appendChild(placeholder);
+            }
+        } else if (oldEmpty) {
+            oldEmpty.remove();
         }
     });
 
@@ -5304,6 +5370,7 @@ function resetPanelLayout() {
     document.addEventListener('pointerup', finishPanelDrag);
     document.addEventListener('pointercancel', finishPanelDrag);
 })();
+
 // ==========================================================================
 // DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
 // ==========================================================================
@@ -5379,6 +5446,32 @@ if (blockSubSelectEl) {
     }
 });
 
+// Pressing Enter in inline sub-item / quick-check inputs saves that item instead of submitting the parent form
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    const id = e.target && e.target.id;
+    if (!id) return;
+
+    const inlineEnterActions = {
+        taskSubItemTitle: saveDraftTaskSubItem,
+        packItemTitle: saveDraftPackItem,
+        chkItemTitle: saveDraftChecklistItem,
+        subCatNameInput: saveDraftSubcategory,
+        quickCheckTitle: saveQuickCheckItem,
+        quickCheckDesc: saveQuickCheckItem,
+        calIndCheckTitle: assignIndividualCheckToSelectedDates,
+        calIndCheckDesc: assignIndividualCheckToSelectedDates,
+        inspectorQuickCheckTitle: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr),
+        inspectorQuickCheckDesc: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr)
+    };
+
+    if (inlineEnterActions[id]) {
+        e.preventDefault();
+        e.stopPropagation();
+        inlineEnterActions[id]();
+    }
+});
+
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch(err => {
@@ -5399,17 +5492,30 @@ switchTab(initialTab, false, null, true);
 renderApp();
 pullFromCloud();
 
-// Auto-pull latest data on tab focus
+// Auto-pull latest data on tab focus and auto-sync when connection returns
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
         pullFromCloud();
     }
 });
 
-// Keep "● LIVE NOW" block & checklist highlights fresh every minute without touching open forms
+window.addEventListener('online', () => {
+    if (authSession && authSession.token) {
+        pullFromCloud(false);
+    }
+});
+
+// Keep "● LIVE NOW" block & checklist highlights fresh every minute without disrupting scroll or open inputs
 setInterval(() => {
-    if (document.visibilityState === 'visible') {
+    if (document.visibilityState !== 'visible') return;
+    const activeEl = document.activeElement;
+    const isTypingInToday = activeEl && activeEl.closest && activeEl.closest('#todayChecklistPanel, #todayBanner');
+    if (isTypingInToday) return;
+
+    if (isPanelCurrentlyVisible('panel-today-schedule')) {
         renderTodayBanner();
+    }
+    if (isPanelCurrentlyVisible('panel-today-checklists')) {
         renderTodayChecklists();
     }
 }, 60000);

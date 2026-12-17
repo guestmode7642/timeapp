@@ -1,11 +1,74 @@
 // ==========================================================================
-// UI RENDER ENGINE (V9 — RECURSIVE SUB-CHECKLISTS ACROSS ALL 4 LAYERS)
+// UI RENDER ENGINE (V14 — ZERO-JUMP SCROLL, LAYER 0 FIX & CLEAN INSPECTOR)
 // ==========================================================================
 
 let activeTodayTemplateId = null;
 let activeLogDetailId = null;
 let activeTemplateDetailId = null;
 let activeDayInspectorDateStr = null;
+let _scrollPreserveDepth = 0;
+
+function escapeJsAttr(str) {
+    return escapeHtml(
+        String(str ?? '')
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r?\n/g, ' ')
+    );
+}
+
+function syncIndeterminateCheckboxes(rootEl = document) {
+    if (!rootEl) return;
+    rootEl.querySelectorAll('input.form-checkbox.is-indeterminate').forEach(cb => {
+        cb.indeterminate = true;
+    });
+}
+
+function preserveScrollPosition(renderFn) {
+    if (_scrollPreserveDepth > 0) {
+        return renderFn();
+    }
+    _scrollPreserveDepth++;
+
+    const winX = window.scrollX;
+    const winY = window.scrollY;
+    const scrollSelectors = [
+        '#todayChecklistContainer',
+        '.history-scroll-box',
+        '#calendarGridView',
+        '#calChecklistDirectoryList',
+        '#taskQueueList',
+        '#templateListContainer',
+        '#dayInspectorBody',
+        '#modalChecklistItemsList',
+        '#logDetailSplitsList',
+        '#tplDetailBlocksList',
+        '#modalSubcategoryBarsList',
+        '#pushTargetBlocksList'
+    ];
+    const savedScrolls = [];
+    scrollSelectors.forEach(sel => {
+        const el = document.querySelector(sel);
+        if (el && (el.scrollTop > 0 || el.scrollLeft > 0)) {
+            savedScrolls.push({ el, top: el.scrollTop, left: el.scrollLeft });
+        }
+    });
+
+    try {
+        return renderFn();
+    } finally {
+        savedScrolls.forEach(({ el, top, left }) => {
+            if (el.isConnected) {
+                el.scrollTop = top;
+                el.scrollLeft = left;
+            }
+        });
+        if (window.scrollX !== winX || window.scrollY !== winY) {
+            window.scrollTo({ left: winX, top: winY, behavior: 'instant' });
+        }
+        _scrollPreserveDepth--;
+    }
+}
 
 // --- Compact Badge Helpers for Weights, Guardrails, Streaks & Tree Rollups ---
 function renderWeightPillHtml(weight) {
@@ -331,7 +394,7 @@ function renderLiveChecklistTreeHtml(evalNodes, opts = {}, depth = 0) {
         `;
     }).join('');
 }
-// Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
+
 // Draft Tree Renderer for Action Tasks, Checklist Packs & Template Block Builders
 function renderDraftChecklistTreeHtml(items, config, depth = 0) {
     if (!Array.isArray(items) || items.length === 0) return '';
@@ -494,75 +557,79 @@ function renderReadonlyChecklistTreeHtml(items, opts = {}, depth = 0) {
 // ==========================================================================
 
 function renderApp() {
-    ensureChecklistCollections(appData);
-    if (typeof applyPanelLayoutToDom === 'function') {
-        applyPanelLayoutToDom();
-    }
-
-    const metrics = calculateMetrics();
-
-    if (appData.tenure.start && appData.tenure.end) {
-        const startObj = new Date(appData.tenure.start);
-        const endObj = new Date(appData.tenure.end);
-        const displayEndObj = (endObj.getHours() === 0 && endObj.getMinutes() === 0 && endObj > startObj)
-            ? new Date(endObj.getTime() - 1)
-            : endObj;
-        document.getElementById('headerTenureSub').innerText = `Tenure: ${startObj.toLocaleDateString()} to ${displayEndObj.toLocaleDateString()}`;
-        document.getElementById('startDate').value = appData.tenure.start;
-        document.getElementById('endDate').value = appData.tenure.end;
-    } else {
-        document.getElementById('headerTenureSub').innerText = 'Configure tenure to track hours.';
-    }
-
-    document.getElementById('statTotalHours').innerText = formatHours(metrics.totalHours);
-    document.getElementById('statBurnedHours').innerText = formatHours(metrics.burnedHours);
-    const burnedPct = metrics.totalHours > 0 ? ((metrics.burnedHours / metrics.totalHours) * 100).toFixed(1) : 0;
-    document.getElementById('statBurnedPercent').innerText = `${burnedPct}% of tenure`;
-    document.getElementById('statAvailableBalance').innerText = formatHours(metrics.availableBalance);
-
-    const bufferEl = document.getElementById('statBufferHours');
-    bufferEl.innerText = formatHours(metrics.bufferHours);
-    if (metrics.bufferHours < 0) {
-        bufferEl.classList.add('danger');
-    } else {
-        bufferEl.classList.remove('danger');
-    }
-
-    if (appData.tenure.start && appData.tenure.end) {
-        document.getElementById('statTenureDates').innerText = `${metrics.daysCount.toFixed(1)} total days`;
-    } else {
-        document.getElementById('statTenureDates').innerText = 'Not set';
-    }
-
-    renderTodayBanner();
-    renderCategorySelectAndList();
-    renderTasksTable();
-    renderTemplatesList();
-    renderTaskQueueList();
-    renderTaskDraftSubItems();
-    renderChecklistPacksList();
-    renderTodayChecklists();
-
-    // Keep Calendar live whenever the Calendar panel is on the active tab
-    if (isPanelCurrentlyVisible('panel-calendar')) {
-        renderCalendarMatrix();
-    }
-
-    // Auto-fill From Time only when empty (ignores 0-duration Action Task completion logs)
-    const fromInput = document.getElementById('logFromTime');
-    if (fromInput && !fromInput.value) {
-        const latestTimed = getLatestTimedLog();
-        if (latestTimed) {
-            fromInput.value = toLocalDatetimeString(latestTimed.to);
-        } else if (appData.tenure.start) {
-            fromInput.value = appData.tenure.start;
+    return preserveScrollPosition(() => {
+        ensureChecklistCollections(appData);
+        if (typeof applyPanelLayoutToDom === 'function') {
+            applyPanelLayoutToDom();
         }
-    }
 
-    // Keep open inspection modals synced after edits
-    if (activeLogDetailId) renderLogDetailModalContent();
-    if (activeTemplateDetailId) renderTemplateDetailModalContent();
-    if (activeDayInspectorDateStr) renderDayInspectorModalContent();
+        const metrics = calculateMetrics();
+
+        if (appData.tenure.start && appData.tenure.end) {
+            const startObj = new Date(appData.tenure.start);
+            const endObj = new Date(appData.tenure.end);
+            const displayEndObj = (endObj.getHours() === 0 && endObj.getMinutes() === 0 && endObj > startObj)
+                ? new Date(endObj.getTime() - 1)
+                : endObj;
+            document.getElementById('headerTenureSub').innerText = `Tenure: ${startObj.toLocaleDateString()} to ${displayEndObj.toLocaleDateString()}`;
+            document.getElementById('startDate').value = appData.tenure.start;
+            document.getElementById('endDate').value = appData.tenure.end;
+        } else {
+            document.getElementById('headerTenureSub').innerText = 'Configure tenure to track hours.';
+        }
+
+        document.getElementById('statTotalHours').innerText = formatHours(metrics.totalHours);
+        document.getElementById('statBurnedHours').innerText = formatHours(metrics.burnedHours);
+        const burnedPct = metrics.totalHours > 0 ? ((metrics.burnedHours / metrics.totalHours) * 100).toFixed(1) : 0;
+        document.getElementById('statBurnedPercent').innerText = `${burnedPct}% of tenure`;
+        document.getElementById('statAvailableBalance').innerText = formatHours(metrics.availableBalance);
+
+        const bufferEl = document.getElementById('statBufferHours');
+        bufferEl.innerText = formatHours(metrics.bufferHours);
+        if (metrics.bufferHours < 0) {
+            bufferEl.classList.add('danger');
+        } else {
+            bufferEl.classList.remove('danger');
+        }
+
+        if (appData.tenure.start && appData.tenure.end) {
+            document.getElementById('statTenureDates').innerText = `${metrics.daysCount.toFixed(1)} total days`;
+        } else {
+            document.getElementById('statTenureDates').innerText = 'Not set';
+        }
+
+        renderTodayBanner();
+        renderCategorySelectAndList();
+        renderTasksTable();
+        renderTemplatesList();
+        renderTaskQueueList();
+        renderTaskDraftSubItems();
+        renderChecklistPacksList();
+        renderTodayChecklists();
+
+        // Keep Calendar live whenever the Calendar panel is on the active tab
+        if (isPanelCurrentlyVisible('panel-calendar')) {
+            renderCalendarMatrix();
+        }
+
+        // Auto-fill From Time only when empty (ignores 0-duration Action Task completion logs)
+        const fromInput = document.getElementById('logFromTime');
+        if (fromInput && !fromInput.value) {
+            const latestTimed = getLatestTimedLog();
+            if (latestTimed) {
+                fromInput.value = toLocalDatetimeString(latestTimed.to);
+            } else if (appData.tenure.start) {
+                fromInput.value = appData.tenure.start;
+            }
+        }
+
+        // Keep open inspection modals synced after edits
+        if (activeLogDetailId) renderLogDetailModalContent();
+        if (activeTemplateDetailId) renderTemplateDetailModalContent();
+        if (activeDayInspectorDateStr) renderDayInspectorModalContent();
+
+        syncIndeterminateCheckboxes(document);
+    });
 }
 
 function renderTodayBanner() {
@@ -1251,217 +1318,220 @@ function searchMatchesSubItems(items, query) {
 }
 
 function renderTaskQueueList() {
-    const container = document.getElementById('taskQueueList');
-    const catSelect = document.getElementById('queueTaskCategory');
-    const subSelect = document.getElementById('queueTaskSubcategory');
-    const filterCatSelect = document.getElementById('taskFilterCategory');
-    const filterSubSelect = document.getElementById('taskFilterSubcategory');
-    const searchInput = document.getElementById('taskSearchInput');
-    const timelineSelect = document.getElementById('taskFilterTimeline');
+    return preserveScrollPosition(() => {
+        const container = document.getElementById('taskQueueList');
+        const catSelect = document.getElementById('queueTaskCategory');
+        const subSelect = document.getElementById('queueTaskSubcategory');
+        const filterCatSelect = document.getElementById('taskFilterCategory');
+        const filterSubSelect = document.getElementById('taskFilterSubcategory');
+        const searchInput = document.getElementById('taskSearchInput');
+        const timelineSelect = document.getElementById('taskFilterTimeline');
 
-    if (!container || !catSelect) return;
+        if (!container || !catSelect) return;
 
-    const currentCatSelection = catSelect.value;
-    const currentSubSelection = subSelect ? subSelect.value : 'sub_general';
-    const currentFilterCat = filterCatSelect ? filterCatSelect.value : 'all';
-    const currentFilterSub = filterSubSelect ? filterSubSelect.value : 'all';
+        const currentCatSelection = catSelect.value;
+        const currentSubSelection = subSelect ? subSelect.value : 'sub_general';
+        const currentFilterCat = filterCatSelect ? filterCatSelect.value : 'all';
+        const currentFilterSub = filterSubSelect ? filterSubSelect.value : 'all';
 
-    catSelect.innerHTML = '';
-    filterCatSelect.innerHTML = '<option value="all">📂 All Categories</option>';
+        catSelect.innerHTML = '';
+        filterCatSelect.innerHTML = '<option value="all">📂 All Categories</option>';
 
-    appData.categories.forEach(cat => {
-        const opt1 = document.createElement('option');
-        opt1.value = cat.id;
-        opt1.innerText = cat.name;
-        catSelect.appendChild(opt1);
+        appData.categories.forEach(cat => {
+            const opt1 = document.createElement('option');
+            opt1.value = cat.id;
+            opt1.innerText = cat.name;
+            catSelect.appendChild(opt1);
 
-        const opt2 = document.createElement('option');
-        opt2.value = cat.id;
-        opt2.innerText = cat.name;
-        filterCatSelect.appendChild(opt2);
-    });
+            const opt2 = document.createElement('option');
+            opt2.value = cat.id;
+            opt2.innerText = cat.name;
+            filterCatSelect.appendChild(opt2);
+        });
 
-    if (currentCatSelection && appData.categories.some(c => c.id === currentCatSelection)) {
-        catSelect.value = currentCatSelection;
-    }
-    if (subSelect) {
-        populateSubcategorySelect(subSelect, catSelect.value, currentSubSelection);
-    }
+        if (currentCatSelection && appData.categories.some(c => c.id === currentCatSelection)) {
+            catSelect.value = currentCatSelection;
+        }
+        if (subSelect) {
+            populateSubcategorySelect(subSelect, catSelect.value, currentSubSelection);
+        }
 
-    if (currentFilterCat && (currentFilterCat === 'all' || appData.categories.some(c => c.id === currentFilterCat))) {
-        filterCatSelect.value = currentFilterCat;
-    }
+        if (currentFilterCat && (currentFilterCat === 'all' || appData.categories.some(c => c.id === currentFilterCat))) {
+            filterCatSelect.value = currentFilterCat;
+        }
 
-    const selectedCatFilter = filterCatSelect ? filterCatSelect.value : 'all';
+        const selectedCatFilter = filterCatSelect ? filterCatSelect.value : 'all';
 
-    if (filterSubSelect) {
-        filterSubSelect.innerHTML = '<option value="all">🗂️ All Subcategories</option>';
-        if (selectedCatFilter !== 'all') {
-            const targetCat = appData.categories.find(c => c.id === selectedCatFilter);
-            const subs = getCategorySubcategories(targetCat);
-            subs.forEach(sub => {
-                const opt = document.createElement('option');
-                opt.value = sub.id;
-                opt.innerText = sub.name;
-                filterSubSelect.appendChild(opt);
-            });
-        } else {
-            const genOpt = document.createElement('option');
-            genOpt.value = 'sub_general';
-            genOpt.innerText = 'General (All Categories)';
-            filterSubSelect.appendChild(genOpt);
-
-            appData.categories.forEach(cat => {
-                const subs = getCategorySubcategories(cat);
+        if (filterSubSelect) {
+            filterSubSelect.innerHTML = '<option value="all">🗂️ All Subcategories</option>';
+            if (selectedCatFilter !== 'all') {
+                const targetCat = appData.categories.find(c => c.id === selectedCatFilter);
+                const subs = getCategorySubcategories(targetCat);
                 subs.forEach(sub => {
-                    if (sub.id === 'sub_general') return;
                     const opt = document.createElement('option');
                     opt.value = sub.id;
-                    opt.innerText = `${sub.name} (${cat.name})`;
+                    opt.innerText = sub.name;
                     filterSubSelect.appendChild(opt);
                 });
-            });
+            } else {
+                const genOpt = document.createElement('option');
+                genOpt.value = 'sub_general';
+                genOpt.innerText = 'General (All Categories)';
+                filterSubSelect.appendChild(genOpt);
+
+                appData.categories.forEach(cat => {
+                    const subs = getCategorySubcategories(cat);
+                    subs.forEach(sub => {
+                        if (sub.id === 'sub_general') return;
+                        const opt = document.createElement('option');
+                        opt.value = sub.id;
+                        opt.innerText = `${sub.name} (${cat.name})`;
+                        filterSubSelect.appendChild(opt);
+                    });
+                });
+            }
+
+            const hasSubOpt = Array.from(filterSubSelect.options).some(o => o.value === currentFilterSub);
+            filterSubSelect.value = hasSubOpt ? currentFilterSub : 'all';
         }
 
-        const hasSubOpt = Array.from(filterSubSelect.options).some(o => o.value === currentFilterSub);
-        filterSubSelect.value = hasSubOpt ? currentFilterSub : 'all';
-    }
+        const selectedSubFilter = filterSubSelect ? filterSubSelect.value : 'all';
 
-    const selectedSubFilter = filterSubSelect ? filterSubSelect.value : 'all';
+        container.innerHTML = '';
+        if (!appData.tasksQueue) appData.tasksQueue = [];
 
-    container.innerHTML = '';
-    if (!appData.tasksQueue) appData.tasksQueue = [];
+        const searchText = searchInput ? searchInput.value.toLowerCase() : '';
+        const selectedTimelineFilter = timelineSelect ? timelineSelect.value : 'all';
 
-    const searchText = searchInput ? searchInput.value.toLowerCase() : '';
-    const selectedTimelineFilter = timelineSelect ? timelineSelect.value : 'all';
+        const activeTasks = appData.tasksQueue.filter(t => {
+            if (t.completed) return false;
+            const tTitle = (t.title || t.text || '').toLowerCase();
+            const tDesc = (t.description || '').toLowerCase();
+            if (searchText && !tTitle.includes(searchText) && !tDesc.includes(searchText) && !searchMatchesSubItems(t.subItems, searchText)) {
+                return false;
+            }
+            if (selectedCatFilter !== 'all' && t.categoryId !== selectedCatFilter) return false;
 
-    const activeTasks = appData.tasksQueue.filter(t => {
-        if (t.completed) return false;
-        const tTitle = (t.title || t.text || '').toLowerCase();
-        const tDesc = (t.description || '').toLowerCase();
-        if (searchText && !tTitle.includes(searchText) && !tDesc.includes(searchText) && !searchMatchesSubItems(t.subItems, searchText)) {
-            return false;
-        }
-        if (selectedCatFilter !== 'all' && t.categoryId !== selectedCatFilter) return false;
+            const taskSubId = t.subcategoryId || 'sub_general';
+            if (selectedSubFilter !== 'all' && taskSubId !== selectedSubFilter) return false;
 
-        const taskSubId = t.subcategoryId || 'sub_general';
-        if (selectedSubFilter !== 'all' && taskSubId !== selectedSubFilter) return false;
+            const effectiveHorizon = getEffectiveHorizon(t.deadline);
+            if (selectedTimelineFilter !== 'all' && effectiveHorizon !== selectedTimelineFilter) return false;
 
-        const effectiveHorizon = getEffectiveHorizon(t.deadline);
-        if (selectedTimelineFilter !== 'all' && effectiveHorizon !== selectedTimelineFilter) return false;
+            return true;
+        });
 
-        return true;
-    });
+        const totalPending = appData.tasksQueue.filter(t => !t.completed).length;
+        document.getElementById('pendingTaskQueueCount').innerText = `${totalPending} Pending`;
 
-    const totalPending = appData.tasksQueue.filter(t => !t.completed).length;
-    document.getElementById('pendingTaskQueueCount').innerText = `${totalPending} Pending`;
-
-    if (activeTasks.length === 0) {
-        container.innerHTML = `<div class="empty-state">No pending tasks match your filter criteria.</div>`;
-        return;
-    }
-
-    const sortedTasks = [...activeTasks].sort((a, b) => new Date(a.deadline) - new Date(b.deadline));
-    const todayKey = getLocalDateKey();
-
-    sortedTasks.forEach(task => {
-        const cat = appData.categories.find(c => c.id === task.categoryId) || { name: 'General', color: '#71717a' };
-        const subs = getCategorySubcategories(cat);
-        const subObj = subs.find(s => s.id === (task.subcategoryId || 'sub_general')) || { id: 'sub_general', name: 'General' };
-
-        const deadlineDate = new Date(task.deadline);
-        const deadlineKey = getLocalDateKey(deadlineDate);
-        const isAutoInToday = Boolean(deadlineKey && deadlineKey <= todayKey);
-        const formattedDeadline = deadlineDate.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-        const effectiveHorizon = getEffectiveHorizon(task.deadline);
-        let badgeHtml = '';
-        let urgencyClass = '';
-
-        if (deadlineKey && deadlineKey < todayKey) {
-            badgeHtml = `<span class="urgency-pill day">🔥 Overdue</span>`;
-            urgencyClass = 'urgency-day';
-        } else if (deadlineKey === todayKey) {
-            badgeHtml = `<span class="urgency-pill day">🔥 Due Today</span>`;
-            urgencyClass = 'urgency-day';
-        } else if (effectiveHorizon === 'day') {
-            badgeHtml = `<span class="urgency-pill day">🔥 Within a Day</span>`;
-            urgencyClass = 'urgency-day';
-        } else if (effectiveHorizon === 'week') {
-            badgeHtml = `<span class="urgency-pill week">📌 Within a Week</span>`;
-            urgencyClass = 'urgency-week';
-        } else if (effectiveHorizon === 'month') {
-            badgeHtml = `<span class="urgency-pill month">⏳ Within a Month</span>`;
-        } else {
-            badgeHtml = `<span class="urgency-pill year">📅 Within a Year</span>`;
+        if (activeTasks.length === 0) {
+            container.innerHTML = `<div class="empty-state">No pending tasks match your filter criteria.</div>`;
+            return;
         }
 
-        const displayTitle = task.title || task.text;
-        const displayDesc = task.description || '';
-        const taskHasSubs = hasSubItems(task);
-        const taskEval = taskHasSubs
-            ? evaluateChecklistTreeNode(task, { mode: 'boolean', dateStr: todayKey, parentCounted: task.countInDiscipline !== false })
-            : null;
+        const sortedTasks = [...activeTasks].sort((a, b) => new Date(a.deadline) - new Date(b.deadline));
+        const todayKey = getLocalDateKey();
+
+        sortedTasks.forEach(task => {
+            const cat = appData.categories.find(c => c.id === task.categoryId) || { name: 'General', color: '#71717a' };
+            const subs = getCategorySubcategories(cat);
+            const subObj = subs.find(s => s.id === (task.subcategoryId || 'sub_general')) || { id: 'sub_general', name: 'General' };
+
+            const deadlineDate = new Date(task.deadline);
+            const deadlineKey = getLocalDateKey(deadlineDate);
+            const isAutoInToday = Boolean(deadlineKey && deadlineKey <= todayKey);
+            const formattedDeadline = deadlineDate.toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+            const effectiveHorizon = getEffectiveHorizon(task.deadline);
+            let badgeHtml = '';
+            let urgencyClass = '';
+
+            if (deadlineKey && deadlineKey < todayKey) {
+                badgeHtml = `<span class="urgency-pill day">🔥 Overdue</span>`;
+                urgencyClass = 'urgency-day';
+            } else if (deadlineKey === todayKey) {
+                badgeHtml = `<span class="urgency-pill day">🔥 Due Today</span>`;
+                urgencyClass = 'urgency-day';
+            } else if (effectiveHorizon === 'day') {
+                badgeHtml = `<span class="urgency-pill day">🔥 Within a Day</span>`;
+                urgencyClass = 'urgency-day';
+            } else if (effectiveHorizon === 'week') {
+                badgeHtml = `<span class="urgency-pill week">📌 Within a Week</span>`;
+                urgencyClass = 'urgency-week';
+            } else if (effectiveHorizon === 'month') {
+                badgeHtml = `<span class="urgency-pill month">⏳ Within a Month</span>`;
+            } else {
+                badgeHtml = `<span class="urgency-pill year">📅 Within a Year</span>`;
+            }
+
+            const displayTitle = task.title || task.text;
+            const displayDesc = task.description || '';
+            const taskHasSubs = hasSubItems(task);
+            const taskEval = taskHasSubs
+                ? evaluateChecklistTreeNode(task, { mode: 'boolean', dateStr: todayKey, parentCounted: task.countInDiscipline !== false })
+                : null;
             const parentBonusHtml = (taskHasSubs && taskEval && taskEval.parentSelfCounted)
-            ? `<span class="parent-bonus-pill" title="Parent task itself adds ${formatWeightBadge(taskEval.parentSelfWeight)} when completed">+${formatWeightBadge(taskEval.parentSelfWeight)}</span>`
-            : '';
-        const weightOrRollupHtml = taskHasSubs
-            ? `${renderTreeRollupPillHtml(taskEval)}${parentBonusHtml}`
-            : renderWeightPillHtml(getItemWeight(task));
+                ? `<span class="parent-bonus-pill" title="Parent task itself adds ${formatWeightBadge(taskEval.parentSelfWeight)} when completed">+${formatWeightBadge(taskEval.parentSelfWeight)}</span>`
+                : '';
+            const weightOrRollupHtml = taskHasSubs
+                ? `${renderTreeRollupPillHtml(taskEval)}${parentBonusHtml}`
+                : renderWeightPillHtml(getItemWeight(task));
 
-        const scopeKey = `queue:task:${task.id}`;
-        const isTaskExpanded = taskHasSubs ? isTreeNodeExpanded(scopeKey, task.id, taskEval) : false;
+            const scopeKey = `queue:task:${task.id}`;
+            const isTaskExpanded = taskHasSubs ? isTreeNodeExpanded(scopeKey, task.id, taskEval) : false;
 
-        let subTreeHtml = '';
-        if (taskHasSubs && isTaskExpanded) {
-            subTreeHtml = `
-                <div class="task-sublist-wrap" data-sub-layer="action_task" data-ref-a="${task.id}" data-ref-b="" data-parent-id="">
-                    ${renderLiveChecklistTreeHtml(taskEval.children, {
-                        layer: 'action_task',
-                        refA: task.id,
-                        refB: '',
-                        dateStr: todayKey,
-                        scopeKey,
-                        showAddSub: true,
-                        showEdit: false,
-                        showDelete: true,
-                        sortableChildren: true
-                    }, 1)}
-                </div>
-            `;
-        }
+            let subTreeHtml = '';
+            if (taskHasSubs && isTaskExpanded) {
+                subTreeHtml = `
+                    <div class="task-sublist-wrap" data-sub-layer="action_task" data-ref-a="${task.id}" data-ref-b="" data-parent-id="">
+                        ${renderLiveChecklistTreeHtml(taskEval.children, {
+                            layer: 'action_task',
+                            refA: task.id,
+                            refB: '',
+                            dateStr: todayKey,
+                            scopeKey,
+                            showAddSub: true,
+                            showEdit: false,
+                            showDelete: true,
+                            sortableChildren: true
+                        }, 1)}
+                    </div>
+                `;
+            }
 
-        const div = document.createElement('div');
-        div.className = `task-queue-card ${urgencyClass} ${taskHasSubs ? 'has-subitems' : ''}`;
-        div.innerHTML = `
-            <div class="task-queue-card-top">
-                <div style="display:flex; align-items:flex-start; gap:0.65rem; min-width:0; flex:1;">
-                    ${taskHasSubs ? `<button type="button" class="tree-chevron-btn" onclick="toggleChecklistTreeExpand('${scopeKey}', '${task.id}', ${taskEval.isDone && !taskEval.isSlipped ? 'true' : 'false'})" title="${isTaskExpanded ? 'Collapse' : 'Expand'}">${isTaskExpanded ? '▾' : '▸'}</button>` : ''}
-                    <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
-                    <div style="min-width:0;">
-                        <div class="task-queue-title">
-                            <span>${escapeHtml(displayTitle)}</span>
-                            ${badgeHtml}
-                            ${weightOrRollupHtml}
-                            ${isAutoInToday ? '<span class="pack-rule-badge">✓ In Today\'s Checklist</span>' : ''}
-                        </div>
-                        ${displayDesc ? `<p class="desc-multiline task-queue-desc">${escapeHtml(displayDesc)}</p>` : ''}
-                        <div class="task-queue-meta">
-                            Due: <strong class="font-mono" style="color:#fff;">${escapeHtml(formattedDeadline)}</strong> • <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
+            const div = document.createElement('div');
+            div.className = `task-queue-card ${urgencyClass} ${taskHasSubs ? 'has-subitems' : ''}`;
+            div.innerHTML = `
+                <div class="task-queue-card-top">
+                    <div style="display:flex; align-items:flex-start; gap:0.65rem; min-width:0; flex:1;">
+                        ${taskHasSubs ? `<button type="button" class="tree-chevron-btn" onclick="toggleChecklistTreeExpand('${scopeKey}', '${task.id}', ${taskEval.isDone && !taskEval.isSlipped ? 'true' : 'false'})" title="${isTaskExpanded ? 'Collapse' : 'Expand'}">${isTaskExpanded ? '▾' : '▸'}</button>` : ''}
+                        <span class="color-dot" style="background-color: ${cat.color}; margin-top:0.35rem;"></span>
+                        <div style="min-width:0;">
+                            <div class="task-queue-title">
+                                <span>${escapeHtml(displayTitle)}</span>
+                                ${badgeHtml}
+                                ${weightOrRollupHtml}
+                                ${isAutoInToday ? '<span class="pack-rule-badge">✓ In Today\'s Checklist</span>' : ''}
+                            </div>
+                            ${displayDesc ? `<p class="desc-multiline task-queue-desc">${escapeHtml(displayDesc)}</p>` : ''}
+                            <div class="task-queue-meta">
+                                Due: <strong class="font-mono" style="color:#fff;">${escapeHtml(formattedDeadline)}</strong> • <span>${escapeHtml(cat.name)} ➔ ${escapeHtml(subObj.name)}</span>
+                            </div>
                         </div>
                     </div>
+                    <div class="btn-row" style="flex-shrink:0;">
+                        <button type="button" onclick="openQuickSubItemModal('action_task', '${task.id}', '', '', '${todayKey}')" class="btn-sub-add" title="Add sub-checklist to this task">+ Sub</button>
+                        ${!isAutoInToday ? `<button onclick="sendQueueTaskToTodayCheck('${task.id}')" class="btn btn-view btn-sm" title="Pull early into Today's Quick Checks">→ Today's Check</button>` : ''}
+                        <button onclick="editQueueTask('${task.id}')" class="btn btn-secondary btn-sm">Edit</button>
+                        <button onclick="completeQueueTaskDirectly('${task.id}')" class="btn btn-success btn-sm">Done ✓</button>
+                        <button onclick="deleteQueueTask('${task.id}')" class="btn-icon-delete">✕</button>
+                    </div>
                 </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="openQuickSubItemModal('action_task', '${task.id}', '', '', '${todayKey}')" class="btn-sub-add" title="Add sub-checklist to this task">+ Sub</button>
-                    ${!isAutoInToday ? `<button onclick="sendQueueTaskToTodayCheck('${task.id}')" class="btn btn-view btn-sm" title="Pull early into Today's Quick Checks">→ Today's Check</button>` : ''}
-                    <button onclick="editQueueTask('${task.id}')" class="btn btn-secondary btn-sm">Edit</button>
-                    <button onclick="completeQueueTaskDirectly('${task.id}')" class="btn btn-success btn-sm">Done ✓</button>
-                    <button onclick="deleteQueueTask('${task.id}')" class="btn-icon-delete">✕</button>
-                </div>
-            </div>
-            ${subTreeHtml}
-        `;
-        container.appendChild(div);
+                ${subTreeHtml}
+            `;
+            container.appendChild(div);
+        });
+        syncIndeterminateCheckboxes(container);
     });
 }
 
@@ -1581,329 +1651,331 @@ function renderChecklistPacksList() {
 // ==========================================================================
 
 function renderCalendarMatrix() {
-    const container = document.getElementById('calendarGridView');
-    const modeDiscBtn = document.getElementById('calModeDisciplineBtn');
-    const modeMapBtn = document.getElementById('calModeMapBtn');
-    const modeChkBtn = document.getElementById('calModeChecklistsBtn');
-    const mapControls = document.getElementById('calendarMapControls');
-    const chkControls = document.getElementById('calendarChecklistControls');
-    const dirPanel = document.getElementById('calendarChecklistDirectory');
-    const spotlightBanner = document.getElementById('calSpotlightBanner');
-    const panelTitle = document.getElementById('calendarPanelTitle');
-    const panelSub = document.getElementById('calendarPanelSub');
+    return preserveScrollPosition(() => {
+        const container = document.getElementById('calendarGridView');
+        const modeDiscBtn = document.getElementById('calModeDisciplineBtn');
+        const modeMapBtn = document.getElementById('calModeMapBtn');
+        const modeChkBtn = document.getElementById('calModeChecklistsBtn');
+        const mapControls = document.getElementById('calendarMapControls');
+        const chkControls = document.getElementById('calendarChecklistControls');
+        const dirPanel = document.getElementById('calendarChecklistDirectory');
+        const spotlightBanner = document.getElementById('calSpotlightBanner');
+        const panelTitle = document.getElementById('calendarPanelTitle');
+        const panelSub = document.getElementById('calendarPanelSub');
 
-    const mode = (calendarViewMode === 'map' || calendarViewMode === 'checklists')
-        ? calendarViewMode
-        : 'discipline';
+        const mode = (calendarViewMode === 'map' || calendarViewMode === 'checklists')
+            ? calendarViewMode
+            : 'discipline';
 
-    if (modeDiscBtn) modeDiscBtn.classList.toggle('active', mode === 'discipline');
-    if (modeMapBtn) modeMapBtn.classList.toggle('active', mode === 'map');
-    if (modeChkBtn) modeChkBtn.classList.toggle('active', mode === 'checklists');
-    if (mapControls) mapControls.classList.toggle('hidden', mode !== 'map');
-    if (chkControls) chkControls.classList.toggle('hidden', mode !== 'checklists');
-    if (dirPanel) dirPanel.classList.toggle('hidden', mode !== 'checklists');
+        if (modeDiscBtn) modeDiscBtn.classList.toggle('active', mode === 'discipline');
+        if (modeMapBtn) modeMapBtn.classList.toggle('active', mode === 'map');
+        if (modeChkBtn) modeChkBtn.classList.toggle('active', mode === 'checklists');
+        if (mapControls) mapControls.classList.toggle('hidden', mode !== 'map');
+        if (chkControls) chkControls.classList.toggle('hidden', mode !== 'checklists');
+        if (dirPanel) dirPanel.classList.toggle('hidden', mode !== 'checklists');
 
-    if (panelTitle) {
-        if (mode === 'discipline') panelTitle.innerText = '🗓️ Discipline Calendar & History';
-        else if (mode === 'map') panelTitle.innerText = '🗓️ Map Schedule Templates';
-        else panelTitle.innerText = '✅ Map Checklists to Specific Dates';
-    }
-    if (panelSub) {
-        if (mode === 'discipline') {
-            panelSub.innerText = 'Liquid fill swings from Red (0%) to Green (100%). Click any date to inspect score, tick checklists, log guardrail slips, or edit logs.';
-        } else if (mode === 'map') {
-            panelSub.innerText = 'Click dates to select, then assign a schedule template below.';
-        } else {
-            panelSub.innerText = 'Select dates to inspect, pin/detach packs, or add individual checks. Use the Directory below to search or spotlight dates.';
+        if (panelTitle) {
+            if (mode === 'discipline') panelTitle.innerText = '🗓️ Discipline Calendar & History';
+            else if (mode === 'map') panelTitle.innerText = '🗓️ Map Schedule Templates';
+            else panelTitle.innerText = '✅ Map Checklists to Specific Dates';
         }
-    }
+        if (panelSub) {
+            if (mode === 'discipline') {
+                panelSub.innerText = 'Liquid fill swings from Red (0%) to Green (100%). Click any date to inspect score, tick checklists, log guardrail slips, or edit logs.';
+            } else if (mode === 'map') {
+                panelSub.innerText = 'Click dates to select, then assign a schedule template below.';
+            } else {
+                panelSub.innerText = 'Select dates to inspect, pin/detach packs, or add individual checks. Use the Directory below to search or spotlight dates.';
+            }
+        }
 
-    const spotlightInfo = (mode === 'checklists') ? resolveActiveSpotlightInfo() : null;
+        const spotlightInfo = (mode === 'checklists') ? resolveActiveSpotlightInfo() : null;
 
-    const startStr = appData.tenure.start;
-    const endStr = appData.tenure.end;
+        const startStr = appData.tenure.start;
+        const endStr = appData.tenure.end;
 
-    if (!startStr || !endStr) {
-        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>`;
-        if (spotlightBanner) spotlightBanner.classList.add('hidden');
+        if (!startStr || !endStr) {
+            container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Please define your Tenure Start and End dates above first.</p>`;
+            if (spotlightBanner) spotlightBanner.classList.add('hidden');
+            if (mode === 'checklists') {
+                renderCalendarSelectedChecklistStrip();
+                renderCalendarChecklistDirectory();
+            }
+            return;
+        }
+
+        const startDate = new Date(startStr);
+        const endDate = new Date(endStr);
+
+        if (endDate <= startDate) {
+            container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Invalid tenure range.</p>`;
+            return;
+        }
+
+        let monthsMap = {};
+        let curr = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+        const endDateObj = new Date(endStr);
+
+        while (curr < endDateObj) {
+            const yearMonthKey = `${curr.getFullYear()}-${String(curr.getMonth() + 1).padStart(2, '0')}`;
+            if (!monthsMap[yearMonthKey]) monthsMap[yearMonthKey] = [];
+            monthsMap[yearMonthKey].push(new Date(curr));
+            curr.setDate(curr.getDate() + 1);
+        }
+
+        container.innerHTML = '';
+        const todayKey = getLocalDateKey();
+        let spotlightPinnedCount = 0;
+        let spotlightRecurringCount = 0;
+
+        for (let ym in monthsMap) {
+            const [y, m] = ym.split('-');
+            const yearNum = Number(y);
+            const monthIdx = Number(m) - 1;
+            const monthName = new Date(yearNum, monthIdx, 1).toLocaleString('default', { month: 'long', year: 'numeric' });
+            const monthStats = calculateMonthDiscipline(yearNum, monthIdx);
+
+            const monthDiv = document.createElement('div');
+            monthDiv.className = 'calendar-month-card';
+
+            let monthBadgeHtml = `<span class="month-score-pill">No scored days</span>`;
+            let monthChipsHtml = '';
+
+            if (monthStats.hasData) {
+                const mCol = getDisciplineColor(monthStats.avgScore);
+                monthBadgeHtml = `
+                    <span class="month-score-pill" style="color:${mCol.text}; border-color:${mCol.border}; background:${mCol.badgeBg}; box-shadow:0 0 12px ${mCol.glow};">
+                        🎯 ${monthStats.avgScore}%${monthStats.usingLiveTodayOnly ? ' Live' : ''}
+                    </span>
+                `;
+
+                const chips = [];
+                if (monthStats.avgPlanPct !== null) {
+                    chips.push(`<span class="month-stat-chip">Plan: ${monthStats.avgPlanPct}%</span>`);
+                }
+                if (monthStats.avgChecklistPct !== null) {
+                    chips.push(`<span class="month-stat-chip">Checks: ${monthStats.avgChecklistPct}%</span>`);
+                }
+                chips.push(`<span class="month-stat-chip">≥70%: ${monthStats.consistentDays}/${monthStats.evaluatedDaysCount}d</span>`);
+                if (monthStats.totalSlips > 0) {
+                    chips.push(`<span class="month-stat-chip" style="color:#fecdd3; border-color:rgba(244,63,94,0.45);">⚠️ ${monthStats.totalSlips} slip${monthStats.totalSlips === 1 ? '' : 's'}</span>`);
+                }
+                monthChipsHtml = `<div class="month-stat-chips">${chips.join('')}</div>`;
+            }
+
+            monthDiv.innerHTML = `
+                <div class="month-discipline-head">
+                    <h4 class="calendar-month-title" style="margin:0;">${escapeHtml(monthName)}</h4>
+                    ${monthBadgeHtml}
+                </div>
+                ${monthChipsHtml}
+            `;
+
+            const grid = document.createElement('div');
+            grid.className = 'calendar-grid';
+
+            ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].forEach(d => {
+                const dh = document.createElement('div');
+                dh.className = 'calendar-dow';
+                dh.innerText = d;
+                grid.appendChild(dh);
+            });
+
+            const firstDayIndex = monthsMap[ym][0].getDay();
+            for (let i = 0; i < firstDayIndex; i++) {
+                grid.appendChild(document.createElement('div'));
+            }
+
+            monthsMap[ym].forEach(dateObj => {
+                const year = dateObj.getFullYear();
+                const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+                const day = String(dateObj.getDate()).padStart(2, '0');
+                const dateKey = `${year}-${month}-${day}`;
+
+                const isToday = (dateKey === todayKey);
+                const isPast = (dateKey < todayKey);
+                const dayNum = dateObj.getDate();
+
+                const assignedTplId = appData.dayMappings[dateKey];
+                let tplColor = '#334155';
+                let tplName = '';
+
+                if (assignedTplId) {
+                    const tpl = appData.templates.find(t => t.id === assignedTplId);
+                    if (tpl) {
+                        tplColor = tpl.color;
+                        tplName = tpl.name;
+                    }
+                }
+
+                const dotColors = getDayChecklistDotColors(dateKey);
+                const dotsHtml = dotColors.length > 0
+                    ? `<div class="day-pack-dots">${dotColors.map(c => `<span class="day-pack-dot" style="background-color:${c}; color:${c};"></span>`).join('')}</div>`
+                    : '';
+
+                const dayBox = document.createElement('div');
+
+                if (mode === 'discipline') {
+                    const disc = calculateDayDiscipline(dateKey);
+                    dayBox.className = `calendar-day-tile is-discipline-tile ${isToday ? 'is-today' : ''}`;
+
+                    if (disc.hasScore && !disc.isFuture) {
+                        const col = getDisciplineColor(disc.score);
+                        dayBox.style.backgroundColor = 'var(--bg-input)';
+                        dayBox.style.borderColor = isToday ? '#fbbf24' : col.border;
+                        if (!isToday && disc.score >= 85) {
+                            dayBox.style.boxShadow = `0 0 12px ${col.glow}`;
+                        }
+
+                        const fillBorderTop = disc.score > 0 ? `border-top: 2px solid ${col.waterline};` : '';
+                        dayBox.innerHTML = `
+                            <div class="day-liquid-fill" style="height:${disc.score}%; background: linear-gradient(to top, ${col.fillBottom}, ${col.fillTop}); ${fillBorderTop}"></div>
+                            <div class="day-tile-content">
+                                <div class="day-tile-top-row">
+                                    <span class="day-num">${dayNum}</span>
+                                    ${isToday ? '<span class="day-live-dot" title="Today (Live Score)"></span>' : ''}
+                                </div>
+                                <span class="day-score-pct" style="color:${col.text};">${disc.score}%</span>
+                                ${dotsHtml || `<span class="tpl-indicator-bar" style="background-color: ${tplColor}; opacity:0.85;"></span>`}
+                            </div>
+                        `;
+
+                        const tooltipParts = [`${formatDateKeyReadable(dateKey)} • ${disc.score}% Discipline`];
+                        if (disc.planPct !== null) tooltipParts.push(`Plan ${disc.planPct}%`);
+                        if (disc.checklistPct !== null) tooltipParts.push(`Checks ${disc.checklistPct}%`);
+                        if (disc.avoidSlippedCount > 0) tooltipParts.push(`${disc.avoidSlippedCount} slip(s)`);
+                        dayBox.title = `${tooltipParts.join(' • ')} (Click to inspect & edit)`;
+                    } else {
+                        dayBox.style.backgroundColor = assignedTplId ? `${tplColor}1f` : 'var(--bg-input)';
+                        const hasScheduledChecks = dotColors.length > 0;
+                        const subMarker = disc.isFuture
+                            ? (assignedTplId ? 'Plan' : (hasScheduledChecks ? 'Chk' : '—'))
+                            : '—';
+                        dayBox.innerHTML = `
+                            <div class="day-tile-content">
+                                <div class="day-tile-top-row">
+                                    <span class="day-num" style="color:${disc.isFuture ? 'var(--text-secondary)' : 'var(--text-muted)'};">${dayNum}</span>
+                                    ${isToday ? '<span class="day-live-dot" title="Today"></span>' : ''}
+                                </div>
+                                <span class="day-score-neutral">${subMarker}</span>
+                                ${dotsHtml || `<span class="tpl-indicator-bar" style="background-color: ${tplColor};"></span>`}
+                            </div>
+                        `;
+                        dayBox.title = `${formatDateKeyReadable(dateKey)}${tplName ? ` • ${tplName}` : ' • No template'} (Click to inspect & edit)`;
+                    }
+
+                    dayBox.onclick = () => openDayInspectorModal(dateKey);
+                } else if (mode === 'map') {
+                    const isSelected = selectedDatesSet.has(dateKey);
+                    dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${(isPast && !isSelected && !isToday) ? 'is-past' : ''}`;
+                    dayBox.style.backgroundColor = assignedTplId ? `${tplColor}26` : 'var(--bg-input)';
+
+                    dayBox.innerHTML = `
+                        <span class="day-num">${dayNum}</span>
+                        <span class="tpl-indicator-bar" style="background-color: ${tplColor}"></span>
+                    `;
+
+                    dayBox.onclick = () => {
+                        if (selectedDatesSet.has(dateKey)) {
+                            selectedDatesSet.delete(dateKey);
+                        } else {
+                            selectedDatesSet.add(dateKey);
+                        }
+                        renderCalendarMatrix();
+                        updateAssignmentBar();
+                    };
+                } else {
+                    const isSelected = selectedDatesSet.has(dateKey);
+                    const activePacks = getActivePacksForDate(dateKey);
+                    const adHocList = getAdHocChecklistsForDate(dateKey);
+                    const totalBadgeCount = activePacks.length + (adHocList.length > 0 ? 1 : 0);
+
+                    let spotlightClass = '';
+                    if (spotlightInfo) {
+                        const match = getSpotlightMatchForDate(dateKey, spotlightInfo);
+                        if (match === 'pinned') {
+                            spotlightClass = 'is-spotlight-pinned';
+                            spotlightPinnedCount++;
+                        } else if (match === 'recurring') {
+                            spotlightClass = 'is-spotlight-recurring';
+                            spotlightRecurringCount++;
+                        } else {
+                            spotlightClass = 'is-spotlight-dimmed';
+                        }
+                    }
+
+                    dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${spotlightClass}`;
+                    if (spotlightInfo && (spotlightClass === 'is-spotlight-pinned' || spotlightClass === 'is-spotlight-recurring')) {
+                        dayBox.style.setProperty('--spotlight-color', spotlightInfo.color);
+                        dayBox.style.backgroundColor = `${spotlightInfo.color}33`;
+                    } else {
+                        dayBox.style.backgroundColor = totalBadgeCount > 0 ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-input)';
+                    }
+
+                    const summaryParts = [];
+                    if (activePacks.length > 0) summaryParts.push(`Packs: ${activePacks.map(p => p.name).join(', ')}`);
+                    if (adHocList.length > 0) summaryParts.push(`Checks: ${adHocList.map(i => i.title).join(', ')}`);
+                    dayBox.title = summaryParts.length > 0
+                        ? `${formatDateKeyReadable(dateKey)} • ${summaryParts.join(' | ')}`
+                        : `${formatDateKeyReadable(dateKey)} • Click to select`;
+
+                    dayBox.innerHTML = `
+                        <span class="day-num">${dayNum}</span>
+                        ${dotsHtml || `<span style="font-size:0.62rem; color:var(--text-muted); opacity:0.5;">—</span>`}
+                    `;
+
+                    dayBox.onclick = () => {
+                        if (selectedDatesSet.has(dateKey)) {
+                            selectedDatesSet.delete(dateKey);
+                        } else {
+                            selectedDatesSet.add(dateKey);
+                        }
+                        renderCalendarMatrix();
+                        updateAssignmentBar();
+                    };
+                }
+
+                grid.appendChild(dayBox);
+            });
+
+            monthDiv.appendChild(grid);
+            container.appendChild(monthDiv);
+        }
+
+        // Update Spotlight Banner readout
+        if (spotlightBanner) {
+            if (spotlightInfo) {
+                const totalMatched = spotlightPinnedCount + spotlightRecurringCount;
+                const detailParts = [];
+                if (spotlightPinnedCount > 0) detailParts.push(`${spotlightPinnedCount} pinned (solid)`);
+                if (spotlightRecurringCount > 0) detailParts.push(`${spotlightRecurringCount} recurring (dashed)`);
+                const detailText = detailParts.length > 0 ? detailParts.join(' • ') : '0 dates in current tenure';
+
+                spotlightBanner.classList.remove('hidden');
+                spotlightBanner.innerHTML = `
+                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+                        <span class="color-dot" style="background-color:${spotlightInfo.color};"></span>
+                        <span>👁️ Spotlighting <strong>${escapeHtml(spotlightInfo.label)}</strong> — ${escapeHtml(detailText)}</span>
+                    </div>
+                    <div class="btn-row">
+                        ${totalMatched > 0 ? `<button type="button" onclick="selectSpotlightedDates()" class="btn btn-view btn-sm">Select ${totalMatched} Date${totalMatched === 1 ? '' : 's'}</button>` : ''}
+                        <button type="button" onclick="clearCalendarSpotlight()" class="btn btn-secondary btn-sm">Clear ✕</button>
+                    </div>
+                `;
+            } else {
+                spotlightBanner.classList.add('hidden');
+                spotlightBanner.innerHTML = '';
+            }
+        }
+
+        updateAssignmentBar();
+        renderAssignButtons();
+        renderChecklistAssignButtons();
         if (mode === 'checklists') {
             renderCalendarSelectedChecklistStrip();
             renderCalendarChecklistDirectory();
         }
-        return;
-    }
-
-    const startDate = new Date(startStr);
-    const endDate = new Date(endStr);
-
-    if (endDate <= startDate) {
-        container.innerHTML = `<p class="empty-state" style="grid-column: 1 / -1;">Invalid tenure range.</p>`;
-        return;
-    }
-
-    let monthsMap = {};
-    let curr = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
-    const endDateObj = new Date(endStr);
-
-    while (curr < endDateObj) {
-        const yearMonthKey = `${curr.getFullYear()}-${String(curr.getMonth() + 1).padStart(2, '0')}`;
-        if (!monthsMap[yearMonthKey]) monthsMap[yearMonthKey] = [];
-        monthsMap[yearMonthKey].push(new Date(curr));
-        curr.setDate(curr.getDate() + 1);
-    }
-
-    container.innerHTML = '';
-    const todayKey = getLocalDateKey();
-    let spotlightPinnedCount = 0;
-    let spotlightRecurringCount = 0;
-
-    for (let ym in monthsMap) {
-        const [y, m] = ym.split('-');
-        const yearNum = Number(y);
-        const monthIdx = Number(m) - 1;
-        const monthName = new Date(yearNum, monthIdx, 1).toLocaleString('default', { month: 'long', year: 'numeric' });
-        const monthStats = calculateMonthDiscipline(yearNum, monthIdx);
-
-        const monthDiv = document.createElement('div');
-        monthDiv.className = 'calendar-month-card';
-
-        let monthBadgeHtml = `<span class="month-score-pill">No scored days</span>`;
-        let monthChipsHtml = '';
-
-        if (monthStats.hasData) {
-            const mCol = getDisciplineColor(monthStats.avgScore);
-            monthBadgeHtml = `
-                <span class="month-score-pill" style="color:${mCol.text}; border-color:${mCol.border}; background:${mCol.badgeBg}; box-shadow:0 0 12px ${mCol.glow};">
-                    🎯 ${monthStats.avgScore}%${monthStats.usingLiveTodayOnly ? ' Live' : ''}
-                </span>
-            `;
-
-            const chips = [];
-            if (monthStats.avgPlanPct !== null) {
-                chips.push(`<span class="month-stat-chip">Plan: ${monthStats.avgPlanPct}%</span>`);
-            }
-            if (monthStats.avgChecklistPct !== null) {
-                chips.push(`<span class="month-stat-chip">Checks: ${monthStats.avgChecklistPct}%</span>`);
-            }
-            chips.push(`<span class="month-stat-chip">≥70%: ${monthStats.consistentDays}/${monthStats.evaluatedDaysCount}d</span>`);
-            if (monthStats.totalSlips > 0) {
-                chips.push(`<span class="month-stat-chip" style="color:#fecdd3; border-color:rgba(244,63,94,0.45);">⚠️ ${monthStats.totalSlips} slip${monthStats.totalSlips === 1 ? '' : 's'}</span>`);
-            }
-            monthChipsHtml = `<div class="month-stat-chips">${chips.join('')}</div>`;
-        }
-
-        monthDiv.innerHTML = `
-            <div class="month-discipline-head">
-                <h4 class="calendar-month-title" style="margin:0;">${escapeHtml(monthName)}</h4>
-                ${monthBadgeHtml}
-            </div>
-            ${monthChipsHtml}
-        `;
-
-        const grid = document.createElement('div');
-        grid.className = 'calendar-grid';
-
-        ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].forEach(d => {
-            const dh = document.createElement('div');
-            dh.className = 'calendar-dow';
-            dh.innerText = d;
-            grid.appendChild(dh);
-        });
-
-        const firstDayIndex = monthsMap[ym][0].getDay();
-        for (let i = 0; i < firstDayIndex; i++) {
-            grid.appendChild(document.createElement('div'));
-        }
-
-        monthsMap[ym].forEach(dateObj => {
-            const year = dateObj.getFullYear();
-            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
-            const day = String(dateObj.getDate()).padStart(2, '0');
-            const dateKey = `${year}-${month}-${day}`;
-
-            const isToday = (dateKey === todayKey);
-            const isPast = (dateKey < todayKey);
-            const dayNum = dateObj.getDate();
-
-            const assignedTplId = appData.dayMappings[dateKey];
-            let tplColor = '#334155';
-            let tplName = '';
-
-            if (assignedTplId) {
-                const tpl = appData.templates.find(t => t.id === assignedTplId);
-                if (tpl) {
-                    tplColor = tpl.color;
-                    tplName = tpl.name;
-                }
-            }
-
-            const dotColors = getDayChecklistDotColors(dateKey);
-            const dotsHtml = dotColors.length > 0
-                ? `<div class="day-pack-dots">${dotColors.map(c => `<span class="day-pack-dot" style="background-color:${c}; color:${c};"></span>`).join('')}</div>`
-                : '';
-
-            const dayBox = document.createElement('div');
-
-            if (mode === 'discipline') {
-                const disc = calculateDayDiscipline(dateKey);
-                dayBox.className = `calendar-day-tile is-discipline-tile ${isToday ? 'is-today' : ''}`;
-
-                if (disc.hasScore && !disc.isFuture) {
-                    const col = getDisciplineColor(disc.score);
-                    dayBox.style.backgroundColor = 'var(--bg-input)';
-                    dayBox.style.borderColor = isToday ? '#fbbf24' : col.border;
-                    if (!isToday && disc.score >= 85) {
-                        dayBox.style.boxShadow = `0 0 12px ${col.glow}`;
-                    }
-
-                    const fillBorderTop = disc.score > 0 ? `border-top: 2px solid ${col.waterline};` : '';
-                    dayBox.innerHTML = `
-                        <div class="day-liquid-fill" style="height:${disc.score}%; background: linear-gradient(to top, ${col.fillBottom}, ${col.fillTop}); ${fillBorderTop}"></div>
-                        <div class="day-tile-content">
-                            <div class="day-tile-top-row">
-                                <span class="day-num">${dayNum}</span>
-                                ${isToday ? '<span class="day-live-dot" title="Today (Live Score)"></span>' : ''}
-                            </div>
-                            <span class="day-score-pct" style="color:${col.text};">${disc.score}%</span>
-                            ${dotsHtml || `<span class="tpl-indicator-bar" style="background-color: ${tplColor}; opacity:0.85;"></span>`}
-                        </div>
-                    `;
-
-                    const tooltipParts = [`${formatDateKeyReadable(dateKey)} • ${disc.score}% Discipline`];
-                    if (disc.planPct !== null) tooltipParts.push(`Plan ${disc.planPct}%`);
-                    if (disc.checklistPct !== null) tooltipParts.push(`Checks ${disc.checklistPct}%`);
-                    if (disc.avoidSlippedCount > 0) tooltipParts.push(`${disc.avoidSlippedCount} slip(s)`);
-                    dayBox.title = `${tooltipParts.join(' • ')} (Click to inspect & edit)`;
-                } else {
-                    dayBox.style.backgroundColor = assignedTplId ? `${tplColor}1f` : 'var(--bg-input)';
-                    const hasScheduledChecks = dotColors.length > 0;
-                    const subMarker = disc.isFuture
-                        ? (assignedTplId ? 'Plan' : (hasScheduledChecks ? 'Chk' : '—'))
-                        : '—';
-                    dayBox.innerHTML = `
-                        <div class="day-tile-content">
-                            <div class="day-tile-top-row">
-                                <span class="day-num" style="color:${disc.isFuture ? 'var(--text-secondary)' : 'var(--text-muted)'};">${dayNum}</span>
-                                ${isToday ? '<span class="day-live-dot" title="Today"></span>' : ''}
-                            </div>
-                            <span class="day-score-neutral">${subMarker}</span>
-                            ${dotsHtml || `<span class="tpl-indicator-bar" style="background-color: ${tplColor};"></span>`}
-                        </div>
-                    `;
-                    dayBox.title = `${formatDateKeyReadable(dateKey)}${tplName ? ` • ${tplName}` : ' • No template'} (Click to inspect & edit)`;
-                }
-
-                dayBox.onclick = () => openDayInspectorModal(dateKey);
-            } else if (mode === 'map') {
-                const isSelected = selectedDatesSet.has(dateKey);
-                dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${(isPast && !isSelected && !isToday) ? 'is-past' : ''}`;
-                dayBox.style.backgroundColor = assignedTplId ? `${tplColor}26` : 'var(--bg-input)';
-
-                dayBox.innerHTML = `
-                    <span class="day-num">${dayNum}</span>
-                    <span class="tpl-indicator-bar" style="background-color: ${tplColor}"></span>
-                `;
-
-                dayBox.onclick = () => {
-                    if (selectedDatesSet.has(dateKey)) {
-                        selectedDatesSet.delete(dateKey);
-                    } else {
-                        selectedDatesSet.add(dateKey);
-                    }
-                    renderCalendarMatrix();
-                    updateAssignmentBar();
-                };
-            } else {
-                const isSelected = selectedDatesSet.has(dateKey);
-                const activePacks = getActivePacksForDate(dateKey);
-                const adHocList = getAdHocChecklistsForDate(dateKey);
-                const totalBadgeCount = activePacks.length + (adHocList.length > 0 ? 1 : 0);
-
-                let spotlightClass = '';
-                if (spotlightInfo) {
-                    const match = getSpotlightMatchForDate(dateKey, spotlightInfo);
-                    if (match === 'pinned') {
-                        spotlightClass = 'is-spotlight-pinned';
-                        spotlightPinnedCount++;
-                    } else if (match === 'recurring') {
-                        spotlightClass = 'is-spotlight-recurring';
-                        spotlightRecurringCount++;
-                    } else {
-                        spotlightClass = 'is-spotlight-dimmed';
-                    }
-                }
-
-                dayBox.className = `calendar-day-tile ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${spotlightClass}`;
-                if (spotlightInfo && (spotlightClass === 'is-spotlight-pinned' || spotlightClass === 'is-spotlight-recurring')) {
-                    dayBox.style.setProperty('--spotlight-color', spotlightInfo.color);
-                    dayBox.style.backgroundColor = `${spotlightInfo.color}33`;
-                } else {
-                    dayBox.style.backgroundColor = totalBadgeCount > 0 ? 'rgba(16, 185, 129, 0.14)' : 'var(--bg-input)';
-                }
-
-                const summaryParts = [];
-                if (activePacks.length > 0) summaryParts.push(`Packs: ${activePacks.map(p => p.name).join(', ')}`);
-                if (adHocList.length > 0) summaryParts.push(`Checks: ${adHocList.map(i => i.title).join(', ')}`);
-                dayBox.title = summaryParts.length > 0
-                    ? `${formatDateKeyReadable(dateKey)} • ${summaryParts.join(' | ')}`
-                    : `${formatDateKeyReadable(dateKey)} • Click to select`;
-
-                dayBox.innerHTML = `
-                    <span class="day-num">${dayNum}</span>
-                    ${dotsHtml || `<span style="font-size:0.62rem; color:var(--text-muted); opacity:0.5;">—</span>`}
-                `;
-
-                dayBox.onclick = () => {
-                    if (selectedDatesSet.has(dateKey)) {
-                        selectedDatesSet.delete(dateKey);
-                    } else {
-                        selectedDatesSet.add(dateKey);
-                    }
-                    renderCalendarMatrix();
-                    updateAssignmentBar();
-                };
-            }
-
-            grid.appendChild(dayBox);
-        });
-
-        monthDiv.appendChild(grid);
-        container.appendChild(monthDiv);
-    }
-
-    // Update Spotlight Banner readout
-    if (spotlightBanner) {
-        if (spotlightInfo) {
-            const totalMatched = spotlightPinnedCount + spotlightRecurringCount;
-            const detailParts = [];
-            if (spotlightPinnedCount > 0) detailParts.push(`${spotlightPinnedCount} pinned (solid)`);
-            if (spotlightRecurringCount > 0) detailParts.push(`${spotlightRecurringCount} recurring (dashed)`);
-            const detailText = detailParts.length > 0 ? detailParts.join(' • ') : '0 dates in current tenure';
-
-            spotlightBanner.classList.remove('hidden');
-            spotlightBanner.innerHTML = `
-                <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                    <span class="color-dot" style="background-color:${spotlightInfo.color};"></span>
-                    <span>👁️ Spotlighting <strong>${escapeHtml(spotlightInfo.label)}</strong> — ${escapeHtml(detailText)}</span>
-                </div>
-                <div class="btn-row">
-                    ${totalMatched > 0 ? `<button type="button" onclick="selectSpotlightedDates()" class="btn btn-view btn-sm">Select ${totalMatched} Date${totalMatched === 1 ? '' : 's'}</button>` : ''}
-                    <button type="button" onclick="clearCalendarSpotlight()" class="btn btn-secondary btn-sm">Clear ✕</button>
-                </div>
-            `;
-        } else {
-            spotlightBanner.classList.add('hidden');
-            spotlightBanner.innerHTML = '';
-        }
-    }
-
-    updateAssignmentBar();
-    renderAssignButtons();
-    renderChecklistAssignButtons();
-    if (mode === 'checklists') {
-        renderCalendarSelectedChecklistStrip();
-        renderCalendarChecklistDirectory();
-    }
+    });
 }
 
 function updateAssignmentBar() {
@@ -1975,6 +2047,7 @@ function renderChecklistAssignButtons() {
     unpinBtn.onclick = () => clearChecksOnSelectedDates('packs');
     container.appendChild(unpinBtn);
 }
+
 function renderCalendarSelectedChecklistStrip() {
     const box = document.getElementById('calSelectedDateSummaryBox');
     if (!box) return;
@@ -2308,6 +2381,7 @@ function renderCalendarChecklistDirectory() {
 
     listEl.innerHTML = blocks.join('');
 }
+
 // ==========================================================================
 // DAY DISCIPLINE INSPECTOR & PAST-DAY EDITOR MODAL RENDERER (TREE-AWARE)
 // ==========================================================================
@@ -2416,425 +2490,397 @@ function renderActionTaskTreeRowHtml(entry, dateStr, scopePrefix, showEditBtn = 
 
 function renderDayInspectorModalContent() {
     if (!activeDayInspectorDateStr) return;
-    const dateStr = activeDayInspectorDateStr;
-    const disc = calculateDayDiscipline(dateStr);
-    const tpl = disc.template;
+    return preserveScrollPosition(() => {
+        const dateStr = activeDayInspectorDateStr;
+        const disc = calculateDayDiscipline(dateStr);
+        const tpl = disc.template;
 
-    const card = document.getElementById('dayInspectorCard');
-    const dot = document.getElementById('dayInspectorTplDot');
-    const titleEl = document.getElementById('dayInspectorTitle');
-    const tplBadge = document.getElementById('dayInspectorTplBadge');
-    const subEl = document.getElementById('dayInspectorSub');
-    const bodyEl = document.getElementById('dayInspectorBody');
+        const card = document.getElementById('dayInspectorCard');
+        const dot = document.getElementById('dayInspectorTplDot');
+        const titleEl = document.getElementById('dayInspectorTitle');
+        const tplBadge = document.getElementById('dayInspectorTplBadge');
+        const subEl = document.getElementById('dayInspectorSub');
+        const bodyEl = document.getElementById('dayInspectorBody');
 
-    const scoreCol = (disc.hasScore && !disc.isFuture) ? getDisciplineColor(disc.score) : null;
+        const scoreCol = (disc.hasScore && !disc.isFuture) ? getDisciplineColor(disc.score) : null;
 
-    if (card) {
-        card.style.borderTop = `4px solid ${scoreCol ? scoreCol.solid : (tpl ? tpl.color : '#6366f1')}`;
-    }
-    if (dot) dot.style.backgroundColor = tpl ? tpl.color : '#475569';
-    if (titleEl) {
-        titleEl.innerText = `${formatDateKeyReadable(dateStr)}${disc.isToday ? ' (Today)' : ''}`;
-    }
-    if (tplBadge) tplBadge.innerText = tpl ? tpl.name : 'No Template Mapped';
-    if (subEl) {
-        if (disc.isToday) subEl.innerText = `${dateStr} • Live climbing score — edits update immediately.`;
-        else if (disc.isPast) subEl.innerText = `${dateStr} • Past day — tick checklists, mark slips, add quick checks, or edit logs below.`;
-        else subEl.innerText = `${dateStr} • Upcoming day — add quick checks or inspect planned routines.`;
-    }
-
-    if (!bodyEl) return;
-    bodyEl.innerHTML = '';
-
-    // 1. Hero Score Summary Card
-    const heroDiv = document.createElement('div');
-    heroDiv.className = 'day-inspector-hero';
-
-    const badgeStyle = scoreCol
-        ? `border-color:${scoreCol.border}; background:${scoreCol.badgeBg}; box-shadow:0 0 18px ${scoreCol.glow};`
-        : '';
-    const scoreDisplay = (disc.hasScore && !disc.isFuture) ? `${disc.score}%` : '—';
-    const scoreTextColor = scoreCol ? scoreCol.text : 'var(--text-muted)';
-    const scoreSubLabel = disc.isFuture
-        ? 'Upcoming'
-        : (disc.hasScore ? (disc.isToday ? 'Live Score' : 'Discipline') : 'Exempt');
-
-    const planPctVal = disc.planPct !== null ? disc.planPct : 0;
-    const planCol = disc.planPct !== null ? getDisciplineColor(disc.planPct) : null;
-    const chkPctVal = disc.checklistPct !== null ? disc.checklistPct : 0;
-    const chkCol = disc.checklistPct !== null ? getDisciplineColor(disc.checklistPct) : null;
-
-    const planWeightNote = (disc.planPct !== null && disc.doTotalWeight > 0) ? ' (65% wt)' : (disc.planPct !== null ? ' (100% wt)' : '');
-    const chkWeightNote = (disc.planPct !== null && disc.doTotalWeight > 0) ? ' (35% wt)' : (disc.checklistPct !== null ? ' (100% wt)' : '');
-
-    const chkSubLines = [];
-    if (disc.totalChecklist > 0) {
-        const wStr = (Math.abs(disc.doTotalWeight - disc.totalChecklist) > 0.01)
-            ? ` (${Number(disc.doEarnedWeight.toFixed(1))}/${Number(disc.doTotalWeight.toFixed(1))} pts)`
-            : '';
-        chkSubLines.push(`${disc.doneChecklist}/${disc.totalChecklist} Do${wStr}`);
-    }
-    if (disc.avoidTotalCount > 0) {
-        if (disc.avoidSlippedCount > 0) {
-            chkSubLines.push(`⚠️ ${disc.avoidSlippedCount}/${disc.avoidTotalCount} Avoid slipped (-${Number(disc.slippedAvoidWeight.toFixed(1))} wt)`);
-        } else {
-            chkSubLines.push(`🛡️ ${disc.avoidTotalCount}/${disc.avoidTotalCount} Avoid intact`);
+        if (card) {
+            card.style.borderTop = `4px solid ${scoreCol ? scoreCol.solid : (tpl ? tpl.color : '#6366f1')}`;
         }
-    }
+        if (dot) dot.style.backgroundColor = tpl ? tpl.color : '#475569';
+        if (titleEl) {
+            titleEl.innerText = `${formatDateKeyReadable(dateStr)}${disc.isToday ? ' (Today)' : ''}`;
+        }
+        if (tplBadge) tplBadge.innerText = tpl ? tpl.name : 'No Template Mapped';
+        if (subEl) {
+            if (disc.isToday) subEl.innerText = `${dateStr} • Live climbing score — edits update immediately.`;
+            else if (disc.isPast) subEl.innerText = `${dateStr} • Past day — tick checklists, mark slips, add quick checks, or edit logs below.`;
+            else subEl.innerText = `${dateStr} • Upcoming day — add quick checks or inspect planned routines.`;
+        }
 
-    heroDiv.innerHTML = `
-        <div class="day-score-badge-lg" style="${badgeStyle}">
-            <span class="day-score-badge-num" style="color:${scoreTextColor};">${scoreDisplay}</span>
-            <span class="day-score-badge-sub">${scoreSubLabel}</span>
-        </div>
-        <div class="day-pillar-grid">
-            <div class="day-pillar-card">
-                <div class="day-pillar-top">
-                    <span>⏱️ Flexible Plan${planWeightNote}</span>
-                    <strong class="font-mono" style="color:${planCol ? planCol.text : 'var(--text-muted)'};">${disc.planPct !== null ? `${disc.planPct}%` : '—'}</strong>
-                </div>
-                <div class="progress-track">
-                    <div class="progress-fill" style="width:${planPctVal}%; background:${planCol ? planCol.solid : '#334155'};"></div>
-                </div>
-                <div style="font-size:0.75rem; color:var(--text-secondary);">
-                    ${disc.plannedHrs > 0.001
-                        ? `${formatHours(disc.matchedHrs)} matched / ${formatHours(disc.plannedHrs)} planned`
-                        : 'No scored planned hours for this day.'}
-                </div>
-            </div>
-            <div class="day-pillar-card">
-                <div class="day-pillar-top">
-                    <span>✅ Checklists &amp; Guardrails${chkWeightNote}</span>
-                    <strong class="font-mono" style="color:${chkCol ? chkCol.text : 'var(--text-muted)'};">${disc.checklistPct !== null ? `${disc.checklistPct}%` : '—'}</strong>
-                </div>
-                <div class="progress-track">
-                    <div class="progress-fill" style="width:${chkPctVal}%; background:${chkCol ? chkCol.solid : '#334155'};"></div>
-                </div>
-                <div style="font-size:0.75rem; color:var(--text-secondary);">
-                    ${chkSubLines.length > 0 ? chkSubLines.join(' • ') : 'No scored checklists for this day.'}
-                </div>
-            </div>
-        </div>
-    `;
-    bodyEl.appendChild(heroDiv);
+        if (!bodyEl) return;
+        bodyEl.innerHTML = '';
 
-    // 2. Unified Editable Recursive Checklists Section
-    const dueActionTasks = getActionTasksForChecklistDate(dateStr);
-    const surfacedIds = new Set(dueActionTasks.map(x => x.task.id));
-    const adHocItems = getAdHocChecklistsForDate(dateStr).filter(it => !(it.sourceTaskId && surfacedIds.has(it.sourceTaskId)));
-    const activePacks = getActivePacksForDate(dateStr);
-    const skippedPacks = getSkippedPacksForDate(dateStr);
-    const blocks = tpl && Array.isArray(tpl.blocks)
-        ? [...tpl.blocks].sort((a, b) => a.start.localeCompare(b.start))
-        : [];
+        // 1. Hero Score Summary Card
+        const heroDiv = document.createElement('div');
+        heroDiv.className = 'day-inspector-hero';
 
-    const allDayChecks = getAllChecklistsForDate(dateStr).filter(x => !x.isParentScore);
-    const doneAll = allDayChecks.filter(x => x.isDone).length;
+        const badgeStyle = scoreCol
+            ? `border-color:${scoreCol.border}; background:${scoreCol.badgeBg}; box-shadow:0 0 18px ${scoreCol.glow};`
+            : '';
+        const scoreDisplay = (disc.hasScore && !disc.isFuture) ? `${disc.score}%` : '—';
+        const scoreTextColor = scoreCol ? scoreCol.text : 'var(--text-muted)';
+        const scoreSubLabel = disc.isFuture
+            ? 'Upcoming'
+            : (disc.hasScore ? (disc.isToday ? 'Live Score' : 'Discipline') : 'Exempt');
 
-    const chkSection = document.createElement('div');
-    chkSection.className = 'stack-sm';
-    chkSection.innerHTML = `
-        <div class="inspector-section-title">
-            <span>✅ Checklists &amp; Guardrails for ${escapeHtml(dateStr)}</span>
-            <div class="btn-row">
-                <span class="counter-pill">${doneAll} / ${allDayChecks.length} Done</span>
-                <button type="button" onclick="toggleInspectorQuickCheckForm()" class="btn btn-primary btn-sm">+ Quick Check</button>
+        const planPctVal = disc.planPct !== null ? disc.planPct : 0;
+        const planCol = disc.planPct !== null ? getDisciplineColor(disc.planPct) : null;
+        const chkPctVal = disc.checklistPct !== null ? disc.checklistPct : 0;
+        const chkCol = disc.checklistPct !== null ? getDisciplineColor(disc.checklistPct) : null;
+
+        const planWeightNote = (disc.planPct !== null && disc.doTotalWeight > 0) ? ' (65% wt)' : (disc.planPct !== null ? ' (100% wt)' : '');
+        const chkWeightNote = (disc.planPct !== null && disc.doTotalWeight > 0) ? ' (35% wt)' : (disc.checklistPct !== null ? ' (100% wt)' : '');
+
+        const chkSubLines = [];
+        if (disc.totalChecklist > 0) {
+            const wStr = (Math.abs(disc.doTotalWeight - disc.totalChecklist) > 0.01)
+                ? ` (${Number(disc.doEarnedWeight.toFixed(1))}/${Number(disc.doTotalWeight.toFixed(1))} pts)`
+                : '';
+            chkSubLines.push(`${disc.doneChecklist}/${disc.totalChecklist} Do${wStr}`);
+        }
+        if (disc.avoidTotalCount > 0) {
+            if (disc.avoidSlippedCount > 0) {
+                chkSubLines.push(`⚠️ ${disc.avoidSlippedCount}/${disc.avoidTotalCount} Avoid slipped (-${Number(disc.slippedAvoidWeight.toFixed(1))} wt)`);
+            } else {
+                chkSubLines.push(`🛡️ ${disc.avoidTotalCount}/${disc.avoidTotalCount} Avoid intact`);
+            }
+        }
+
+        heroDiv.innerHTML = `
+            <div class="day-score-badge-lg" style="${badgeStyle}">
+                <span class="day-score-badge-num" style="color:${scoreTextColor};">${scoreDisplay}</span>
+                <span class="day-score-badge-sub">${scoreSubLabel}</span>
             </div>
-        </div>
-        <div id="inspectorQuickCheckBox" class="quick-check-box stack-sm hidden">
-            <div class="form-grid-2">
-                <input type="text" id="inspectorQuickCheckTitle" placeholder="Quick check title..." class="form-input">
-                <input type="text" id="inspectorQuickCheckDesc" placeholder="Optional note..." class="form-input">
-            </div>
-            <div class="weight-polarity-row">
-                <select id="inspectorQuickCheckKind" class="form-select" aria-label="Rule Type">
-                    <option value="do">✅ Do (Check off to earn)</option>
-                    <option value="avoid">🛡️ Avoid (Guardrail)</option>
-                </select>
-                <div class="weight-input-wrap" title="Custom discipline weight">
-                    <input type="number" id="inspectorQuickCheckWeight" step="any" min="0.1" value="1">
-                    <span>x</span>
+            <div class="day-pillar-grid">
+                <div class="day-pillar-card">
+                    <div class="day-pillar-top">
+                        <span>⏱️ Flexible Plan${planWeightNote}</span>
+                        <strong class="font-mono" style="color:${planCol ? planCol.text : 'var(--text-muted)'};">${disc.planPct !== null ? `${disc.planPct}%` : '—'}</strong>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill" style="width:${planPctVal}%; background:${planCol ? planCol.solid : '#334155'};"></div>
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-secondary);">
+                        ${disc.plannedHrs > 0.001
+                            ? `${formatHours(disc.matchedHrs)} matched / ${formatHours(disc.plannedHrs)} planned`
+                            : 'No scored planned hours for this day.'}
+                    </div>
+                </div>
+                <div class="day-pillar-card">
+                    <div class="day-pillar-top">
+                        <span>✅ Checklists &amp; Guardrails${chkWeightNote}</span>
+                        <strong class="font-mono" style="color:${chkCol ? chkCol.text : 'var(--text-muted)'};">${disc.checklistPct !== null ? `${disc.checklistPct}%` : '—'}</strong>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill" style="width:${chkPctVal}%; background:${chkCol ? chkCol.solid : '#334155'};"></div>
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--text-secondary);">
+                        ${chkSubLines.length > 0 ? chkSubLines.join(' • ') : 'No scored checklists for this day.'}
+                    </div>
                 </div>
             </div>
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
-                <label class="checkbox-label" style="font-size:0.8rem;">
-                    <input type="checkbox" id="inspectorQuickCheckDiscipline" checked class="form-checkbox">
-                    <span>🎯 Count in Discipline Score</span>
-                </label>
+        `;
+        bodyEl.appendChild(heroDiv);
+
+        // 2. Unified Editable Recursive Checklists Section
+        const dueActionTasks = getActionTasksForChecklistDate(dateStr);
+        const surfacedIds = new Set(dueActionTasks.map(x => x.task.id));
+        const adHocItems = getAdHocChecklistsForDate(dateStr).filter(it => !(it.sourceTaskId && surfacedIds.has(it.sourceTaskId)));
+        const activePacks = getActivePacksForDate(dateStr);
+        const skippedPacks = getSkippedPacksForDate(dateStr);
+        const blocks = tpl && Array.isArray(tpl.blocks)
+            ? [...tpl.blocks].sort((a, b) => a.start.localeCompare(b.start))
+            : [];
+
+        const allDayChecks = getAllChecklistsForDate(dateStr).filter(x => !x.isParentScore);
+        const doneAll = allDayChecks.filter(x => x.isDone).length;
+
+        const chkSection = document.createElement('div');
+        chkSection.className = 'stack-sm';
+        chkSection.innerHTML = `
+            <div class="inspector-section-title">
+                <span>✅ Checklists &amp; Guardrails for ${escapeHtml(dateStr)}</span>
                 <div class="btn-row">
-                    <button type="button" onclick="toggleInspectorQuickCheckForm(false)" class="btn btn-secondary btn-sm">Cancel</button>
-                    <button type="button" onclick="saveInspectorQuickCheckItem('${dateStr}')" class="btn btn-success btn-sm">Add ✓</button>
+                    <span class="counter-pill">${doneAll} / ${allDayChecks.length} Done</span>
+                    <button type="button" onclick="toggleInspectorQuickCheckForm()" class="btn btn-primary btn-sm">+ Quick Check</button>
                 </div>
             </div>
-        </div>
-    `;
-
-    // 2.0 Auto-Surfaced Action Tasks (Recursive)
-    if (dueActionTasks.length > 0) {
-        const grp = document.createElement('div');
-        grp.className = 'stack-sm';
-        grp.innerHTML = `
-            <div style="font-size:0.75rem; font-weight:800; color:#fda4af; text-transform:uppercase; letter-spacing:0.04em;">🔥 Due &amp; Overdue Action Tasks</div>
-            ${dueActionTasks.map(entry => renderActionTaskTreeRowHtml(entry, dateStr, `insp:${dateStr}`, false)).join('')}
-        `;
-        chkSection.appendChild(grp);
-    }
-
-    // 2a. Quick Checks (Recursive)
-    if (adHocItems.length > 0) {
-        const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, { mode: 'boolean', dateStr, parentCounted: true }));
-        const grp = document.createElement('div');
-        grp.className = 'stack-sm';
-        grp.innerHTML = `
-            <div style="font-size:0.75rem; font-weight:800; color:#67e8f9; text-transform:uppercase; letter-spacing:0.04em;">⚡ Quick Checks</div>
-            ${renderLiveChecklistTreeHtml(adHocEvals, {
-                layer: 'adhoc',
-                refA: dateStr,
-                refB: '',
-                dateStr,
-                scopeKey: `insp:adhoc:${dateStr}`,
-                showAddSub: true,
-                showEdit: false,
-                showDelete: true
-            }, 0)}
-        `;
-        chkSection.appendChild(grp);
-    }
-
-    // 2b. Active Checklist Packs (Recursive + Ignore-for-Day Strip)
-    activePacks.forEach(pack => {
-        const activeRoots = getActiveItemsForPackOnDate(pack, dateStr);
-        if (activeRoots.length === 0) return;
-        const packEvals = activeRoots
-            .map(it => evaluateChecklistTreeNode(it, {
-                mode: 'dated',
-                dateStr,
-                pack,
-                parentCounted: true,
-                inheritedSchedule: pack.schedule
-            }))
-            .filter(ev => !ev.isIgnored);
-        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, dateStr);
-        const grp = document.createElement('div');
-        grp.className = 'stack-sm';
-        grp.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0; text-transform:uppercase; letter-spacing:0.04em;">
-                <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
-                <span>📋 ${escapeHtml(pack.name)}</span>
+            <div id="inspectorQuickCheckBox" class="quick-check-box stack-sm hidden">
+                <div class="form-grid-2">
+                    <input type="text" id="inspectorQuickCheckTitle" placeholder="Quick check title..." class="form-input">
+                    <input type="text" id="inspectorQuickCheckDesc" placeholder="Optional note..." class="form-input">
+                </div>
+                <div class="weight-polarity-row">
+                    <select id="inspectorQuickCheckKind" class="form-select" aria-label="Rule Type">
+                        <option value="do">✅ Do (Check off to earn)</option>
+                        <option value="avoid">🛡️ Avoid (Guardrail)</option>
+                    </select>
+                    <div class="weight-input-wrap" title="Custom discipline weight">
+                        <input type="number" id="inspectorQuickCheckWeight" step="any" min="0.1" value="1">
+                        <span>x</span>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; flex-wrap:wrap;">
+                    <label class="checkbox-label" style="font-size:0.8rem;">
+                        <input type="checkbox" id="inspectorQuickCheckDiscipline" checked class="form-checkbox">
+                        <span>🎯 Count in Discipline Score</span>
+                    </label>
+                    <div class="btn-row">
+                        <button type="button" onclick="toggleInspectorQuickCheckForm(false)" class="btn btn-secondary btn-sm">Cancel</button>
+                        <button type="button" onclick="saveInspectorQuickCheckItem('${dateStr}')" class="btn btn-success btn-sm">Add ✓</button>
+                    </div>
+                </div>
             </div>
-            ${packEvals.length > 0
-                ? renderLiveChecklistTreeHtml(packEvals, {
-                    layer: 'pack',
-                    refA: pack.id,
+        `;
+
+        // 2.0 Auto-Surfaced Action Tasks (Recursive)
+        if (dueActionTasks.length > 0) {
+            const grp = document.createElement('div');
+            grp.className = 'stack-sm';
+            grp.innerHTML = `
+                <div style="font-size:0.75rem; font-weight:800; color:#fda4af; text-transform:uppercase; letter-spacing:0.04em;">🔥 Due &amp; Overdue Action Tasks</div>
+                ${dueActionTasks.map(entry => renderActionTaskTreeRowHtml(entry, dateStr, `insp:${dateStr}`, false)).join('')}
+            `;
+            chkSection.appendChild(grp);
+        }
+
+        // 2a. Quick Checks (Recursive)
+        if (adHocItems.length > 0) {
+            const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, { mode: 'boolean', dateStr, parentCounted: true }));
+            const grp = document.createElement('div');
+            grp.className = 'stack-sm';
+            grp.innerHTML = `
+                <div style="font-size:0.75rem; font-weight:800; color:#67e8f9; text-transform:uppercase; letter-spacing:0.04em;">⚡ Quick Checks</div>
+                ${renderLiveChecklistTreeHtml(adHocEvals, {
+                    layer: 'adhoc',
+                    refA: dateStr,
                     refB: '',
                     dateStr,
-                    scopeKey: `insp:pack:${pack.id}:${dateStr}`,
-                    pack,
-                    inheritedSchedule: pack.schedule,
+                    scopeKey: `insp:adhoc:${dateStr}`,
                     showAddSub: true,
                     showEdit: false,
-                    showDelete: false
-                }, 0)
-                : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
-            ${renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', dateStr)}
-        `;
-        chkSection.appendChild(grp);
-    });
+                    showDelete: true
+                }, 0)}
+            `;
+            chkSection.appendChild(grp);
+        }
 
-    // 2c. Template Block Checklists (Recursive + Ignore-for-Day Strip)
-    blocks.forEach(b => {
-        if (!b.checklist || b.checklist.length === 0) return;
-        const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
-        const blockEvals = b.checklist
-            .map(chk => evaluateChecklistTreeNode(chk, {
-                mode: 'dated',
-                dateStr,
-                parentCounted: true
-            }))
-            .filter(ev => !ev.isIgnored);
-        const ignoredEntries = collectIgnoredItemsInTree(b.checklist, dateStr);
-        const grp = document.createElement('div');
-        grp.className = 'stack-sm';
-        grp.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0;">
-                <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
-                <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span>
-                <span>${escapeHtml(b.label)} (${escapeHtml(cat.name)})</span>
-            </div>
-            ${blockEvals.length > 0
-                ? renderLiveChecklistTreeHtml(blockEvals, {
-                    layer: 'template',
-                    refA: tpl.id,
-                    refB: b.id,
+        // 2b. Active Checklist Packs (Recursive + Ignore-for-Day Strip)
+        activePacks.forEach(pack => {
+            const activeRoots = getActiveItemsForPackOnDate(pack, dateStr);
+            if (activeRoots.length === 0) return;
+            const packEvals = activeRoots
+                .map(it => evaluateChecklistTreeNode(it, {
+                    mode: 'dated',
                     dateStr,
-                    scopeKey: `insp:tpl:${tpl.id}:${b.id}:${dateStr}`,
-                    tplId: tpl.id,
-                    showAddSub: true,
-                    showEdit: false,
-                    showDelete: false
-                }, 0)
-                : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
-            ${renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, b.id, dateStr)}
-        `;
-        chkSection.appendChild(grp);
-    });
-
-    // 2c. Template Block Checklists (Recursive)
-    blocks.forEach(b => {
-        if (!b.checklist || b.checklist.length === 0) return;
-        const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
-        const blockEvals = b.checklist.map(chk => evaluateChecklistTreeNode(chk, {
-            mode: 'dated',
-            dateStr,
-            parentCounted: true
-        }));
-        const grp = document.createElement('div');
-        grp.className = 'stack-sm';
-        grp.innerHTML = `
-            <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0;">
-                <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
-                <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span>
-                <span>${escapeHtml(b.label)} (${escapeHtml(cat.name)})</span>
-            </div>
-            ${renderLiveChecklistTreeHtml(blockEvals, {
-                layer: 'template',
-                refA: tpl.id,
-                refB: b.id,
-                dateStr,
-                scopeKey: `insp:tpl:${tpl.id}:${b.id}:${dateStr}`,
-                tplId: tpl.id,
-                showAddSub: true,
-                showEdit: false,
-                showDelete: false
-            }, 0)}
-        `;
-        chkSection.appendChild(grp);
-    });
-
-    if (allDayChecks.length === 0) {
-        const emptyRow = document.createElement('div');
-        emptyRow.className = 'empty-state';
-        emptyRow.style.padding = '0.9rem';
-        emptyRow.innerText = 'No checklists scheduled on this date. Click + Quick Check above to add one.';
-        chkSection.appendChild(emptyRow);
-    }
-
-    if (skippedPacks.length > 0) {
-        const skippedRow = document.createElement('div');
-        skippedRow.className = 'date-chip-list';
-        skippedPacks.forEach(p => {
-            const chip = document.createElement('span');
-            chip.className = 'specific-date-chip';
-            chip.innerHTML = `<span>Skipped: ${escapeHtml(p.name)}</span><button type="button" onclick="unskipPackOnDate('${p.id}', '${dateStr}')" title="Restore pack on this date">↩</button>`;
-            skippedRow.appendChild(chip);
+                    pack,
+                    parentCounted: true,
+                    inheritedSchedule: pack.schedule
+                }))
+                .filter(ev => !ev.isIgnored);
+            const ignoredEntries = collectIgnoredItemsInTree(activeRoots, dateStr);
+            const grp = document.createElement('div');
+            grp.className = 'stack-sm';
+            grp.innerHTML = `
+                <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0; text-transform:uppercase; letter-spacing:0.04em;">
+                    <span class="color-dot" style="background-color:${pack.color || '#10b981'}; width:0.55rem; height:0.55rem;"></span>
+                    <span>📋 ${escapeHtml(pack.name)}</span>
+                </div>
+                ${packEvals.length > 0
+                    ? renderLiveChecklistTreeHtml(packEvals, {
+                        layer: 'pack',
+                        refA: pack.id,
+                        refB: '',
+                        dateStr,
+                        scopeKey: `insp:pack:${pack.id}:${dateStr}`,
+                        pack,
+                        inheritedSchedule: pack.schedule,
+                        showAddSub: true,
+                        showEdit: false,
+                        showDelete: false
+                    }, 0)
+                    : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
+                ${renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', dateStr)}
+            `;
+            chkSection.appendChild(grp);
         });
-        chkSection.appendChild(skippedRow);
-    }
 
-    bodyEl.appendChild(chkSection);
-
-    // 3. Planned Schedule Blocks Section
-    if (blocks.length > 0) {
-        const blocksSection = document.createElement('div');
-        blocksSection.className = 'stack-sm';
-        blocksSection.innerHTML = `
-            <div class="inspector-section-title">
-                <span>📅 Planned Blocks (${blocks.length})</span>
-                <span style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Click Log to record for this date</span>
-            </div>
-        `;
-
+        // 2c. Template Block Checklists (Recursive + Ignore-for-Day Strip)
         blocks.forEach(b => {
+            if (!b.checklist || b.checklist.length === 0) return;
             const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
-            const prog = getScheduleBlockProgress(dateStr, b.start, b.end);
-            const isDone = prog.isCompleted;
-            const isPartial = !isDone && prog.coveredHrs > 0.001;
-
-            const row = document.createElement('div');
-            row.className = 'inspector-log-row';
-            row.style.setProperty('--item-accent', cat.color);
-
-            let actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${escapeHtml(b.label).replace(/'/g, '&#39;')}', '${b.id}')" class="btn btn-secondary btn-sm">Log ➔</button>`;
-            if (isDone) {
-                actionBtnHtml = `<span class="done-chip">Done ✓</span>`;
-            } else if (isPartial) {
-                actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${escapeHtml(b.label).replace(/'/g, '&#39;')}', '${b.id}')" class="btn btn-amber btn-sm">Log ${formatHours(prog.remainingHrs)} ➔</button>`;
-            }
-
-            row.innerHTML = `
-                <div style="min-width:0; flex:1;">
-                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
-                        <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
-                        <span class="font-mono" style="font-size:0.78rem; color:var(--accent-cyan); font-weight:800;">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
-                        <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(b.label)}</strong>
-                    </div>
-                    <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.15rem;">
-                        ${escapeHtml(cat.name)} • ${formatHours(prog.coveredHrs)} / ${formatHours(prog.totalHrs)} logged
-                    </div>
+            const blockEvals = b.checklist
+                .map(chk => evaluateChecklistTreeNode(chk, {
+                    mode: 'dated',
+                    dateStr,
+                    parentCounted: true
+                }))
+                .filter(ev => !ev.isIgnored);
+            const ignoredEntries = collectIgnoredItemsInTree(b.checklist, dateStr);
+            const grp = document.createElement('div');
+            grp.className = 'stack-sm';
+            grp.innerHTML = `
+                <div style="display:flex; align-items:center; gap:0.4rem; font-size:0.75rem; font-weight:800; color:#e2e8f0;">
+                    <span class="color-dot" style="background-color:${cat.color}; width:0.55rem; height:0.55rem;"></span>
+                    <span class="font-mono" style="color:var(--accent-cyan);">${escapeHtml(b.start)}-${escapeHtml(b.end)}</span>
+                    <span>${escapeHtml(b.label)} (${escapeHtml(cat.name)})</span>
                 </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    ${actionBtnHtml}
+                ${blockEvals.length > 0
+                    ? renderLiveChecklistTreeHtml(blockEvals, {
+                        layer: 'template',
+                        refA: tpl.id,
+                        refB: b.id,
+                        dateStr,
+                        scopeKey: `insp:tpl:${tpl.id}:${b.id}:${dateStr}`,
+                        tplId: tpl.id,
+                        showAddSub: true,
+                        showEdit: false,
+                        showDelete: false
+                    }, 0)
+                    : `<div class="checklist-ignored-banner">⊘ All items ignored on ${escapeHtml(dateStr)}</div>`}
+                ${renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, b.id, dateStr)}
+            `;
+            chkSection.appendChild(grp);
+        });
+
+        if (allDayChecks.length === 0) {
+            const emptyRow = document.createElement('div');
+            emptyRow.className = 'empty-state';
+            emptyRow.style.padding = '0.9rem';
+            emptyRow.innerText = 'No checklists scheduled on this date. Click + Quick Check above to add one.';
+            chkSection.appendChild(emptyRow);
+        }
+
+        if (skippedPacks.length > 0) {
+            const skippedRow = document.createElement('div');
+            skippedRow.className = 'date-chip-list';
+            skippedPacks.forEach(p => {
+                const chip = document.createElement('span');
+                chip.className = 'specific-date-chip';
+                chip.innerHTML = `<span>Skipped: ${escapeHtml(p.name)}</span><button type="button" onclick="unskipPackOnDate('${p.id}', '${dateStr}')" title="Restore pack on this date">↩</button>`;
+                skippedRow.appendChild(chip);
+            });
+            chkSection.appendChild(skippedRow);
+        }
+
+        bodyEl.appendChild(chkSection);
+
+        // 3. Planned Schedule Blocks Section
+        if (blocks.length > 0) {
+            const blocksSection = document.createElement('div');
+            blocksSection.className = 'stack-sm';
+            blocksSection.innerHTML = `
+                <div class="inspector-section-title">
+                    <span>📅 Planned Blocks (${blocks.length})</span>
+                    <span style="font-size:0.74rem; color:var(--text-muted); font-weight:600;">Click Log to record for this date</span>
                 </div>
             `;
-            blocksSection.appendChild(row);
-        });
-        bodyEl.appendChild(blocksSection);
-    }
 
-    // 4. Time Logs Recorded on This Date
-    const dayLogs = getTasksForDate(dateStr);
-    const logsSection = document.createElement('div');
-    logsSection.className = 'stack-sm';
-    logsSection.innerHTML = `
-        <div class="inspector-section-title">
-            <span>📜 Time Logs on ${escapeHtml(dateStr)} (${dayLogs.length})</span>
-            <button type="button" onclick="prefillBlankLogForDate('${dateStr}')" class="btn btn-secondary btn-sm">+ Log Time</button>
-        </div>
-    `;
+            blocks.forEach(b => {
+                const cat = appData.categories.find(c => c.id === b.categoryId) || { name: 'Category', color: '#6366f1' };
+                const prog = getScheduleBlockProgress(dateStr, b.start, b.end);
+                const isDone = prog.isCompleted;
+                const isPartial = !isDone && prog.coveredHrs > 0.001;
 
-    if (dayLogs.length === 0) {
-        logsSection.innerHTML += `<div class="empty-state">No time blocks logged for this date yet.</div>`;
-    } else {
-        dayLogs.forEach(t => {
-            const activeSplits = Array.isArray(t.splits)
-                ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
-                : [];
-            const primaryCatId = activeSplits.length > 0 ? activeSplits[0].categoryId : t.categoryId;
-            const cat = appData.categories.find(c => c.id === primaryCatId) || { name: 'Category', color: '#71717a' };
-            const isPoint = (t.from === t.to);
-            const totalHrs = isPoint ? 0 : Math.max(0, (new Date(t.to) - new Date(t.from)) / 3600000);
-            const allocPct = isPoint ? 100 : getTaskAllocatedPct(t);
-            const allocHrs = totalHrs * (allocPct / 100);
-            const unallocHrs = Math.max(0, totalHrs - allocHrs);
-            const hasUnalloc = !isPoint && (100 - allocPct) > 0.05 && Math.round(unallocHrs * 60) > 0;
+                const row = document.createElement('div');
+                row.className = 'inspector-log-row';
+                row.style.setProperty('--item-accent', cat.color);
 
-            const row = document.createElement('div');
-            row.className = 'inspector-log-row';
-            row.style.setProperty('--item-accent', cat.color);
-            row.innerHTML = `
-                <div style="min-width:0; flex:1;">
-                    <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
-                        <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
-                        <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(t.title || t.note || 'Logged Block')}</strong>
-                        <span class="font-mono" style="font-size:0.78rem; color:#d8b4fe; font-weight:800;">
-                            ${isPoint ? 'Completed ✓' : (hasUnalloc ? `${formatHours(allocHrs)} / ${formatHours(totalHrs)}` : formatHours(totalHrs))}
-                        </span>
-                        ${hasUnalloc ? `<span class="unallocated-pill">⏳ ${formatHours(unallocHrs)} left</span>` : ''}
+                const safeLabelArg = escapeJsAttr(b.label);
+                let actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${safeLabelArg}', '${b.id}')" class="btn btn-secondary btn-sm">Log ➔</button>`;
+                if (isDone) {
+                    actionBtnHtml = `<span class="done-chip">Done ✓</span>`;
+                } else if (isPartial) {
+                    actionBtnHtml = `<button type="button" onclick="prefillLogFromDayInspector('${dateStr}', '${b.start}', '${b.end}', '${b.categoryId}', '${safeLabelArg}', '${b.id}')" class="btn btn-amber btn-sm">Log ${formatHours(prog.remainingHrs)} ➔</button>`;
+                }
+
+                row.innerHTML = `
+                    <div style="min-width:0; flex:1;">
+                        <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                            <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
+                            <span class="font-mono" style="font-size:0.78rem; color:var(--accent-cyan); font-weight:800;">${escapeHtml(b.start)} ➔ ${escapeHtml(b.end)}</span>
+                            <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(b.label)}</strong>
+                        </div>
+                        <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.15rem;">
+                            ${escapeHtml(cat.name)} • ${formatHours(prog.coveredHrs)} / ${formatHours(prog.totalHrs)} logged
+                        </div>
                     </div>
-                    <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.18rem;">
-                        ${escapeHtml(cat.name)} • <span class="font-mono">${escapeHtml(formatLogTimestampRange(t.from, t.to))}</span>
+                    <div class="btn-row" style="flex-shrink:0;">
+                        ${actionBtnHtml}
                     </div>
-                </div>
-                <div class="btn-row" style="flex-shrink:0;">
-                    <button type="button" onclick="openLogDetailModal('${t.id}')" class="btn btn-view btn-sm">View</button>
-                    ${!isPoint ? `<button type="button" onclick="editLogFromDayInspector('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>` : ''}
-                    <button type="button" onclick="deleteTask('${t.id}')" class="btn-icon-delete" title="Delete log">✕</button>
-                </div>
-            `;
-            logsSection.appendChild(row);
-        });
-    }
-    bodyEl.appendChild(logsSection);
+                `;
+                blocksSection.appendChild(row);
+            });
+            bodyEl.appendChild(blocksSection);
+        }
+
+        // 4. Time Logs Recorded on This Date
+        const dayLogs = getTasksForDate(dateStr);
+        const logsSection = document.createElement('div');
+        logsSection.className = 'stack-sm';
+        logsSection.innerHTML = `
+            <div class="inspector-section-title">
+                <span>📜 Time Logs on ${escapeHtml(dateStr)} (${dayLogs.length})</span>
+                <button type="button" onclick="prefillBlankLogForDate('${dateStr}')" class="btn btn-secondary btn-sm">+ Log Time</button>
+            </div>
+        `;
+
+        if (dayLogs.length === 0) {
+            logsSection.innerHTML += `<div class="empty-state">No time blocks logged for this date yet.</div>`;
+        } else {
+            dayLogs.forEach(t => {
+                const activeSplits = Array.isArray(t.splits)
+                    ? t.splits.filter(s => (parseFloat(s.percentage) || 0) > 0)
+                    : [];
+                const primaryCatId = activeSplits.length > 0 ? activeSplits[0].categoryId : t.categoryId;
+                const cat = appData.categories.find(c => c.id === primaryCatId) || { name: 'Category', color: '#71717a' };
+                const isPoint = (t.from === t.to);
+                const totalHrs = isPoint ? 0 : Math.max(0, (new Date(t.to) - new Date(t.from)) / 3600000);
+                const allocPct = isPoint ? 100 : getTaskAllocatedPct(t);
+                const allocHrs = totalHrs * (allocPct / 100);
+                const unallocHrs = Math.max(0, totalHrs - allocHrs);
+                const hasUnalloc = !isPoint && (100 - allocPct) > 0.05 && Math.round(unallocHrs * 60) > 0;
+
+                const row = document.createElement('div');
+                row.className = 'inspector-log-row';
+                row.style.setProperty('--item-accent', cat.color);
+                row.innerHTML = `
+                    <div style="min-width:0; flex:1;">
+                        <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                            <span class="color-dot" style="background-color:${cat.color}; width:0.7rem; height:0.7rem;"></span>
+                            <strong style="color:#fff; font-size:0.88rem;">${escapeHtml(t.title || t.note || 'Logged Block')}</strong>
+                            <span class="font-mono" style="font-size:0.78rem; color:#d8b4fe; font-weight:800;">
+                                ${isPoint ? 'Completed ✓' : (hasUnalloc ? `${formatHours(allocHrs)} / ${formatHours(totalHrs)}` : formatHours(totalHrs))}
+                            </span>
+                            ${hasUnalloc ? `<span class="unallocated-pill">⏳ ${formatHours(unallocHrs)} left</span>` : ''}
+                        </div>
+                        <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:0.18rem;">
+                            ${escapeHtml(cat.name)} • <span class="font-mono">${escapeHtml(formatLogTimestampRange(t.from, t.to))}</span>
+                        </div>
+                    </div>
+                    <div class="btn-row" style="flex-shrink:0;">
+                        <button type="button" onclick="openLogDetailModal('${t.id}')" class="btn btn-view btn-sm">View</button>
+                        ${!isPoint ? `<button type="button" onclick="editLogFromDayInspector('${t.id}')" class="btn btn-secondary btn-sm">Edit</button>` : ''}
+                        <button type="button" onclick="deleteTask('${t.id}')" class="btn-icon-delete" title="Delete log">✕</button>
+                    </div>
+                `;
+                logsSection.appendChild(row);
+            });
+        }
+        bodyEl.appendChild(logsSection);
+        syncIndeterminateCheckboxes(bodyEl);
+    });
 }
 
 // ==========================================================================
@@ -3364,317 +3410,197 @@ function selectVisibleCardRootNodes(rootEvals, maxVisible = 4) {
 }
 
 function renderTodayChecklists() {
-    const container = document.getElementById('todayChecklistContainer');
-    const titleEl = document.getElementById('todayChecklistTitle');
-    const subEl = document.getElementById('checklistTemplateSub');
-    const countEl = document.getElementById('checklistProgressCount');
-    if (!container) return;
+    return preserveScrollPosition(() => {
+        const container = document.getElementById('todayChecklistContainer');
+        const titleEl = document.getElementById('todayChecklistTitle');
+        const subEl = document.getElementById('checklistTemplateSub');
+        const countEl = document.getElementById('checklistProgressCount');
+        if (!container) return;
 
-    ensureChecklistCollections(appData);
-    container.innerHTML = '';
+        ensureChecklistCollections(appData);
+        container.innerHTML = '';
 
-    const now = new Date();
-    const todayStr = getLocalDateKey(now);
-    const viewDateStr = getEffectiveViewDateStr();
-    const isViewingToday = (viewDateStr === todayStr);
+        const now = new Date();
+        const todayStr = getLocalDateKey(now);
+        const viewDateStr = getEffectiveViewDateStr();
+        const isViewingToday = (viewDateStr === todayStr);
 
-    if (titleEl) {
-        titleEl.innerText = isViewingToday
-            ? "✅ Today's Checklists"
-            : `✅ Checklists • ${formatDateKeyReadable(viewDateStr)}`;
-    }
+        if (titleEl) {
+            titleEl.innerText = isViewingToday
+                ? "✅ Today's Checklists"
+                : `✅ Checklists • ${formatDateKeyReadable(viewDateStr)}`;
+        }
 
-    const tplId = appData.dayMappings[viewDateStr];
-    const tpl = tplId ? appData.templates.find(t => t.id === tplId) : null;
-    const dueActionTasks = getActionTasksForChecklistDate(viewDateStr);
-    const surfacedTaskIds = new Set(dueActionTasks.map(x => x.task.id));
-    const adHocItems = getAdHocChecklistsForDate(viewDateStr).filter(
-        it => !(it.sourceTaskId && surfacedTaskIds.has(it.sourceTaskId))
-    );
-    const activePacks = getActivePacksForDate(viewDateStr);
-    const skippedPacks = getSkippedPacksForDate(viewDateStr);
+        const tplId = appData.dayMappings[viewDateStr];
+        const tpl = tplId ? appData.templates.find(t => t.id === tplId) : null;
+        const dueActionTasks = getActionTasksForChecklistDate(viewDateStr);
+        const surfacedTaskIds = new Set(dueActionTasks.map(x => x.task.id));
+        const adHocItems = getAdHocChecklistsForDate(viewDateStr).filter(
+            it => !(it.sourceTaskId && surfacedTaskIds.has(it.sourceTaskId))
+        );
+        const activePacks = getActivePacksForDate(viewDateStr);
+        const skippedPacks = getSkippedPacksForDate(viewDateStr);
 
-    // Aggregate leaf checkbox totals across all 4 layers (parent bonus entries score in Discipline without inflating checkbox count)
-    const allChecks = getAllChecklistsForDate(viewDateStr).filter(x => !x.isParentScore);
-    const totalItems = allChecks.length;
-    const completedItems = allChecks.filter(x => x.isDone).length;
-    const slippedCount = allChecks.filter(x => x.isSlipped).length;
+        // Aggregate leaf checkbox totals across all 4 layers (parent bonus entries score in Discipline without inflating checkbox count)
+        const allChecks = getAllChecklistsForDate(viewDateStr).filter(x => !x.isParentScore);
+        const totalItems = allChecks.length;
+        const completedItems = allChecks.filter(x => x.isDone).length;
+        const slippedCount = allChecks.filter(x => x.isSlipped).length;
 
-    if (countEl) {
-        countEl.innerText = slippedCount > 0
-            ? `${completedItems} / ${totalItems} • ⚠️ ${slippedCount} Slip`
-            : `${completedItems} / ${totalItems} Done`;
-    }
+        if (countEl) {
+            countEl.innerText = slippedCount > 0
+                ? `${completedItems} / ${totalItems} • ⚠️ ${slippedCount} Slip`
+                : `${completedItems} / ${totalItems} Done`;
+        }
 
-    if (subEl) {
-        const subParts = [];
-        if (dueActionTasks.length > 0) subParts.push(`${dueActionTasks.length} due task${dueActionTasks.length === 1 ? '' : 's'}`);
-        if (tpl) subParts.push(`Template: <strong style="color:#fff;">${escapeHtml(tpl.name)}</strong>`);
-        if (activePacks.length > 0) subParts.push(`${activePacks.length} active pack${activePacks.length === 1 ? '' : 's'}`);
-        if (adHocItems.length > 0) subParts.push(`${adHocItems.length} quick check${adHocItems.length === 1 ? '' : 's'}`);
-        subEl.innerHTML = subParts.length > 0
-            ? `${subParts.join(' • ')} (${viewDateStr})`
-            : `No checklists scheduled for ${viewDateStr}. Click <strong>+ Quick Check</strong> to add one on the go.`;
-    }
+        if (subEl) {
+            const subParts = [];
+            if (dueActionTasks.length > 0) subParts.push(`${dueActionTasks.length} due task${dueActionTasks.length === 1 ? '' : 's'}`);
+            if (tpl) subParts.push(`Template: <strong style="color:#fff;">${escapeHtml(tpl.name)}</strong>`);
+            if (activePacks.length > 0) subParts.push(`${activePacks.length} active pack${activePacks.length === 1 ? '' : 's'}`);
+            if (adHocItems.length > 0) subParts.push(`${adHocItems.length} quick check${adHocItems.length === 1 ? '' : 's'}`);
+            subEl.innerHTML = subParts.length > 0
+                ? `${subParts.join(' • ')} (${viewDateStr})`
+                : `No checklists scheduled for ${viewDateStr}. Click <strong>+ Quick Check</strong> to add one on the go.`;
+        }
 
-    const MAX_CARD_VISIBLE = 4;
-    let cardsRendered = 0;
+        const MAX_CARD_VISIBLE = 4;
+        let cardsRendered = 0;
 
-    // ------------------------------------------------------------------
-    // LAYER 0: AUTO-SURFACED DUE & OVERDUE ACTION TASKS (RECURSIVE)
-    // ------------------------------------------------------------------
-    if (dueActionTasks.length > 0) {
-        cardsRendered++;
-        let totalTaskLeaves = 0;
-        let doneTaskLeaves = 0;
-        dueActionTasks.forEach(entry => {
-            if (entry.evalNode) {
-                totalTaskLeaves += entry.evalNode.totalLeaves;
-                doneTaskLeaves += entry.evalNode.doneLeaves;
-            } else {
-                totalTaskLeaves += 1;
-                if (entry.isDone) doneTaskLeaves += 1;
-            }
-        });
+        // ------------------------------------------------------------------
+        // LAYER 0: AUTO-SURFACED DUE & OVERDUE ACTION TASKS (RECURSIVE)
+        // ------------------------------------------------------------------
+        if (dueActionTasks.length > 0) {
+            cardsRendered++;
+            let totalTaskLeaves = 0;
+            let doneTaskLeaves = 0;
+            dueActionTasks.forEach(entry => {
+                if (entry.evalNode) {
+                    totalTaskLeaves += entry.evalNode.totalLeaves;
+                    doneTaskLeaves += entry.evalNode.doneLeaves;
+                } else {
+                    totalTaskLeaves += 1;
+                    if (entry.isDone) doneTaskLeaves += 1;
+                }
+            });
 
-        const box = document.createElement('div');
-        box.className = 'checklist-cat-box';
-        box.style.setProperty('--item-accent', '#f43f5e');
-        box.style.borderColor = 'rgba(244, 63, 94, 0.58)';
-        box.style.backgroundColor = 'rgba(244, 63, 94, 0.08)';
+            const box = document.createElement('div');
+            box.className = 'checklist-cat-box';
+            box.style.setProperty('--item-accent', '#f43f5e');
+            box.style.borderColor = 'rgba(244, 63, 94, 0.58)';
+            box.style.backgroundColor = 'rgba(244, 63, 94, 0.08)';
 
-        const itemsHtml = renderLiveChecklistTreeHtml(adHocEvals, {
-            layer: 'adhoc',
-            refA: viewDateStr,
-            refB: '',
-            dateStr: viewDateStr,
-            scopeKey: `today:adhoc:${viewDateStr}`,
-            showAddSub: true,
-            showEdit: true,
-            showDelete: true,
-            showAdHocDiscToggle: true,
-            sortableRoots: true,
-            sortableChildren: true
-        }, 0);
+            const itemsHtml = dueActionTasks
+                .map(entry => renderActionTaskTreeRowHtml(entry, viewDateStr, `today:${viewDateStr}`, true))
+                .join('');
 
-        box.innerHTML = `
-            <div class="checklist-cat-header">
-                <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
-                        <span class="color-dot" style="background-color: #22d3ee"></span>
-                        <span>⚡ Quick Checks</span>
-                        <span class="pack-rule-badge">On-the-Go</span>
+            box.innerHTML = `
+                <div class="checklist-cat-header">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
+                            <span class="color-dot" style="background-color: #f43f5e"></span>
+                            <span>🔥 Due &amp; Overdue Action Tasks</span>
+                            <span class="pack-rule-badge">Auto-Surfaced</span>
+                        </div>
+                        <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Synced with Tasks tab • Counts in Discipline</div>
                     </div>
-                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Pinned to ${escapeHtml(viewDateStr)}</div>
+                    <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
+                        ${doneTaskLeaves}/${totalTaskLeaves}
+                    </span>
                 </div>
-                <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
-                    ${doneAdHocLeaves}/${totalAdHocLeaves}
-                </span>
-            </div>
-            <div class="stack-sm" data-sub-layer="adhoc" data-ref-a="${viewDateStr}" data-ref-b="" data-parent-id="">
-                ${itemsHtml}
-            </div>
-        `;
-        container.appendChild(box);
-    }
-
-    // ------------------------------------------------------------------
-    // LAYER 1: ON-THE-GO QUICK CHECKS CARD (RECURSIVE)
-    // ------------------------------------------------------------------
-    if (adHocItems.length > 0) {
-        cardsRendered++;
-        const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, {
-            mode: 'boolean',
-            dateStr: viewDateStr,
-            parentCounted: true
-        }));
-        const totalAdHocLeaves = adHocEvals.reduce((s, e) => s + e.totalLeaves, 0);
-        const doneAdHocLeaves = adHocEvals.reduce((s, e) => s + e.doneLeaves, 0);
-
-        const box = document.createElement('div');
-        box.className = 'checklist-cat-box';
-        box.style.setProperty('--item-accent', '#22d3ee');
-        box.style.borderColor = 'rgba(34, 211, 238, 0.55)';
-        box.style.backgroundColor = 'rgba(34, 211, 238, 0.08)';
-
-        const itemsHtml = renderLiveChecklistTreeHtml(adHocEvals, {
-            layer: 'adhoc',
-            refA: viewDateStr,
-            refB: '',
-            dateStr: viewDateStr,
-            scopeKey: `today:adhoc:${viewDateStr}`,
-            showAddSub: true,
-            showEdit: true,
-            showDelete: true,
-            showAdHocDiscToggle: true
-        }, 0);
-
-        box.innerHTML = `
-            <div class="checklist-cat-header">
-                <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
-                        <span class="color-dot" style="background-color: #22d3ee"></span>
-                        <span>⚡ Quick Checks</span>
-                        <span class="pack-rule-badge">On-the-Go</span>
-                    </div>
-                    <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Pinned to ${escapeHtml(viewDateStr)}</div>
+                <div class="stack-sm">
+                    ${itemsHtml}
                 </div>
-                <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
-                    ${doneAdHocLeaves}/${totalAdHocLeaves}
-                </span>
-            </div>
-            <div class="stack-sm">
-                ${itemsHtml}
-            </div>
-        `;
-        container.appendChild(box);
-    }
+            `;
+            container.appendChild(box);
+        }
 
-    // ------------------------------------------------------------------
-    // LAYER 2: INDEPENDENT CHECKLIST PACKS ACTIVE ON viewDateStr (RECURSIVE)
-    // ------------------------------------------------------------------
-    activePacks.forEach(pack => {
-        const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
-        if (activeRoots.length === 0) return;
-        cardsRendered++;
-
-        const rootEvals = activeRoots
-            .map(chk => evaluateChecklistTreeNode(chk, {
-                mode: 'dated',
+        // ------------------------------------------------------------------
+        // LAYER 1: ON-THE-GO QUICK CHECKS CARD (RECURSIVE + DRAGGABLE)
+        // ------------------------------------------------------------------
+        if (adHocItems.length > 0) {
+            cardsRendered++;
+            const adHocEvals = adHocItems.map(it => evaluateChecklistTreeNode(it, {
+                mode: 'boolean',
                 dateStr: viewDateStr,
-                pack,
-                parentCounted: true,
-                inheritedSchedule: pack.schedule
-            }))
-            .filter(ev => !ev.isIgnored);
-        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
+                parentCounted: true
+            }));
+            const totalAdHocLeaves = adHocEvals.reduce((s, e) => s + e.totalLeaves, 0);
+            const doneAdHocLeaves = adHocEvals.reduce((s, e) => s + e.doneLeaves, 0);
 
-        const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
-        const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
-        const { visibleRoots, hiddenCount, doneFlatDoCount, allCardComplete } = selectVisibleCardRootNodes(rootEvals, MAX_CARD_VISIBLE);
+            const box = document.createElement('div');
+            box.className = 'checklist-cat-box';
+            box.style.setProperty('--item-accent', '#22d3ee');
+            box.style.borderColor = 'rgba(34, 211, 238, 0.55)';
+            box.style.backgroundColor = 'rgba(34, 211, 238, 0.08)';
 
-        const packColor = pack.color || '#10b981';
-        const isPinned = isPackPinnedOnDate(pack, viewDateStr);
-        const ruleBadge = isPinned ? '📌 Pinned' : formatPackScheduleSummary(pack);
-
-        const box = document.createElement('div');
-        box.className = 'checklist-cat-box';
-        box.style.setProperty('--item-accent', packColor);
-        box.style.borderColor = `${packColor}88`;
-        box.style.backgroundColor = `${packColor}16`;
-
-        let bodyHtml = '';
-        if (rootEvals.length === 0 && ignoredEntries.length > 0) {
-            bodyHtml = `<div class="checklist-ignored-banner">⊘ All items ignored for ${escapeHtml(viewDateStr)}</div>`;
-        } else if (allCardComplete) {
-            bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
-        } else {
-            bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
-                layer: 'pack',
-                refA: pack.id,
+            const itemsHtml = renderLiveChecklistTreeHtml(adHocEvals, {
+                layer: 'adhoc',
+                refA: viewDateStr,
                 refB: '',
                 dateStr: viewDateStr,
-                scopeKey: `today:pack:${pack.id}:${viewDateStr}`,
-                pack,
-                inheritedSchedule: pack.schedule,
+                scopeKey: `today:adhoc:${viewDateStr}`,
                 showAddSub: true,
                 showEdit: true,
-                showDelete: true
+                showDelete: true,
+                showAdHocDiscToggle: true,
+                sortableRoots: true,
+                sortableChildren: true
             }, 0);
-        }
-        bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', viewDateStr);
 
-        let footerText = `View all & reorder (${totalLeafCount})`;
-        if (hiddenCount > 0 && doneFlatDoCount > 0) {
-            footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more, ${doneFlatDoCount} done)`;
-        } else if (hiddenCount > 0) {
-            footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more)`;
-        } else if (doneFlatDoCount > 0) {
-            footerText = `View all ${totalLeafCount} checks (${doneFlatDoCount} completed)`;
-        }
-
-        const showFooterBtn = hiddenCount > 0 || doneFlatDoCount > 0 || rootEvals.length > 1 || allCardComplete;
-        const totalInPack = countTreeLeaves(pack.items || []);
-        const activeSubNote = totalInPack > totalLeafCount
-            ? `${totalLeafCount} of ${totalInPack} checks active today`
-            : 'Independent Pack';
-
-        box.innerHTML = `
-            <div class="checklist-cat-header">
-                <div style="min-width:0;">
-                    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
-                        <span class="color-dot" style="background-color: ${packColor}"></span>
-                        <span>📋 ${escapeHtml(pack.name)}</span>
-                        <span class="pack-rule-badge">${escapeHtml(ruleBadge)}</span>
+            box.innerHTML = `
+                <div class="checklist-cat-header">
+                    <div style="min-width:0;">
+                        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
+                            <span class="color-dot" style="background-color: #22d3ee"></span>
+                            <span>⚡ Quick Checks</span>
+                            <span class="pack-rule-badge">On-the-Go</span>
+                        </div>
+                        <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">Pinned to ${escapeHtml(viewDateStr)} • Drag ⋮⋮ to reorder</div>
                     </div>
-                    <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.25rem; flex-wrap:wrap;">
-                        <span class="font-mono" style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(activeSubNote)}</span>
-                        <button type="button" onclick="skipPackOnDate('${pack.id}', '${viewDateStr}')" class="btn btn-secondary btn-sm" style="padding:0.12rem 0.45rem; font-size:0.7rem;" title="Skip this pack on ${viewDateStr} without deleting the schedule">Skip day</button>
-                    </div>
+                    <span class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; flex-shrink:0;">
+                        ${doneAdHocLeaves}/${totalAdHocLeaves}
+                    </span>
                 </div>
-                <button type="button" onclick="openPackChecklistModal('${pack.id}')"
-                    title="Open full checklist"
-                    class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
-                    ${doneLeafCount}/${totalLeafCount}
-                </button>
-            </div>
-            <div class="stack-sm">
-                ${bodyHtml}
-            </div>
-            ${showFooterBtn ? `
-                <button type="button" onclick="openPackChecklistModal('${pack.id}')" class="checklist-more-btn">
-                    <span>${escapeHtml(footerText)}</span>
-                    <span>↗</span>
-                </button>
-            ` : ''}
-        `;
-        container.appendChild(box);
-    });
+                <div class="stack-sm" data-sub-layer="adhoc" data-ref-a="${viewDateStr}" data-ref-b="" data-parent-id="">
+                    ${itemsHtml}
+                </div>
+            `;
+            container.appendChild(box);
+        }
 
-    // ------------------------------------------------------------------
-    // LAYER 3: TEMPLATE BLOCK CHECKLISTS (RECURSIVE)
-    // ------------------------------------------------------------------
-    if (tpl) {
-        const currentMinutes = now.getHours() * 60 + now.getMinutes();
-        const sortedBlocks = [...(tpl.blocks || [])].sort((a, b) => a.start.localeCompare(b.start));
-
-        sortedBlocks.forEach(block => {
-            if (!block.checklist || block.checklist.length === 0) return;
+        // ------------------------------------------------------------------
+        // LAYER 2: INDEPENDENT CHECKLIST PACKS ACTIVE ON viewDateStr (RECURSIVE)
+        // ------------------------------------------------------------------
+        activePacks.forEach(pack => {
+            const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
+            if (activeRoots.length === 0) return;
             cardsRendered++;
 
-            const [startH, startM] = block.start.split(':').map(Number);
-            const [endH, endM] = block.end.split(':').map(Number);
-            const blockStartMins = startH * 60 + startM;
-            let blockEndMins = endH * 60 + endM;
-            if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
-            const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
-
-            const cat = appData.categories.find(c => c.id === block.categoryId) || {
-                id: block.categoryId,
-                name: 'Category',
-                color: '#6366f1'
-            };
-
-            const rootEvals = block.checklist
+            const rootEvals = activeRoots
                 .map(chk => evaluateChecklistTreeNode(chk, {
                     mode: 'dated',
                     dateStr: viewDateStr,
-                    parentCounted: true
+                    pack,
+                    parentCounted: true,
+                    inheritedSchedule: pack.schedule
                 }))
                 .filter(ev => !ev.isIgnored);
-            const ignoredEntries = collectIgnoredItemsInTree(block.checklist, viewDateStr);
+            const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
 
             const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
             const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
             const { visibleRoots, hiddenCount, doneFlatDoCount, allCardComplete } = selectVisibleCardRootNodes(rootEvals, MAX_CARD_VISIBLE);
 
+            const packColor = pack.color || '#10b981';
+            const isPinned = isPackPinnedOnDate(pack, viewDateStr);
+            const ruleBadge = isPinned ? '📌 Pinned' : formatPackScheduleSummary(pack);
+
             const box = document.createElement('div');
-            box.className = `checklist-cat-box ${isActive ? 'live' : ''}`;
-            box.style.setProperty('--item-accent', cat.color);
-            if (!isActive) {
-                box.style.borderColor = `${cat.color}88`;
-                box.style.backgroundColor = `${cat.color}16`;
-            }
+            box.className = 'checklist-cat-box';
+            box.style.setProperty('--item-accent', packColor);
+            box.style.borderColor = `${packColor}88`;
+            box.style.backgroundColor = `${packColor}16`;
 
             let bodyHtml = '';
             if (rootEvals.length === 0 && ignoredEntries.length > 0) {
@@ -3683,18 +3609,19 @@ function renderTodayChecklists() {
                 bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
             } else {
                 bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
-                    layer: 'template',
-                    refA: tpl.id,
-                    refB: block.id,
+                    layer: 'pack',
+                    refA: pack.id,
+                    refB: '',
                     dateStr: viewDateStr,
-                    scopeKey: `today:tpl:${tpl.id}:${block.id}:${viewDateStr}`,
-                    tplId: tpl.id,
+                    scopeKey: `today:pack:${pack.id}:${viewDateStr}`,
+                    pack,
+                    inheritedSchedule: pack.schedule,
                     showAddSub: true,
                     showEdit: true,
                     showDelete: true
                 }, 0);
             }
-            bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, block.id, viewDateStr);
+            bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'pack', pack.id, '', viewDateStr);
 
             let footerText = `View all & reorder (${totalLeafCount})`;
             if (hiddenCount > 0 && doneFlatDoCount > 0) {
@@ -3706,19 +3633,25 @@ function renderTodayChecklists() {
             }
 
             const showFooterBtn = hiddenCount > 0 || doneFlatDoCount > 0 || rootEvals.length > 1 || allCardComplete;
+            const totalInPack = countTreeLeaves(pack.items || []);
+            const activeSubNote = totalInPack > totalLeafCount
+                ? `${totalLeafCount} of ${totalInPack} checks active today`
+                : 'Independent Pack';
 
             box.innerHTML = `
                 <div class="checklist-cat-header">
                     <div style="min-width:0;">
                         <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
-                            <span class="color-dot" style="background-color: ${cat.color}"></span>
-                            <span>${escapeHtml(cat.name)}</span>
-                            <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${escapeHtml(block.label)}</span>
-                            ${isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
+                            <span class="color-dot" style="background-color: ${packColor}"></span>
+                            <span>📋 ${escapeHtml(pack.name)}</span>
+                            <span class="pack-rule-badge">${escapeHtml(ruleBadge)}</span>
                         </div>
-                        <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${escapeHtml(block.start)} ➔ ${escapeHtml(block.end)}</div>
+                        <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.25rem; flex-wrap:wrap;">
+                            <span class="font-mono" style="font-size:0.72rem; color:var(--text-secondary);">${escapeHtml(activeSubNote)}</span>
+                            <button type="button" onclick="skipPackOnDate('${pack.id}', '${viewDateStr}')" class="btn btn-secondary btn-sm" style="padding:0.12rem 0.45rem; font-size:0.7rem;" title="Skip this pack on ${viewDateStr} without deleting the schedule">Skip day</button>
+                        </div>
                     </div>
-                    <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')"
+                    <button type="button" onclick="openPackChecklistModal('${pack.id}')"
                         title="Open full checklist"
                         class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
                         ${doneLeafCount}/${totalLeafCount}
@@ -3728,7 +3661,7 @@ function renderTodayChecklists() {
                     ${bodyHtml}
                 </div>
                 ${showFooterBtn ? `
-                    <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')" class="checklist-more-btn">
+                    <button type="button" onclick="openPackChecklistModal('${pack.id}')" class="checklist-more-btn">
                         <span>${escapeHtml(footerText)}</span>
                         <span>↗</span>
                     </button>
@@ -3736,70 +3669,276 @@ function renderTodayChecklists() {
             `;
             container.appendChild(box);
         });
-    }
 
-    // Skipped packs restoration strip
-    if (skippedPacks.length > 0) {
-        const skipBar = document.createElement('div');
-        skipBar.className = 'date-chip-list';
-        skipBar.style.gridColumn = '1 / -1';
-        skippedPacks.forEach(p => {
-            const chip = document.createElement('span');
-            chip.className = 'specific-date-chip';
-            chip.innerHTML = `<span>Skipped today: ${escapeHtml(p.name)}</span><button type="button" onclick="unskipPackOnDate('${p.id}', '${viewDateStr}')" title="Undo skip">↩ Undo</button>`;
-            skipBar.appendChild(chip);
-        });
-        container.appendChild(skipBar);
-    }
+        // ------------------------------------------------------------------
+        // LAYER 3: TEMPLATE BLOCK CHECKLISTS (RECURSIVE)
+        // ------------------------------------------------------------------
+        if (tpl) {
+            const currentMinutes = now.getHours() * 60 + now.getMinutes();
+            const sortedBlocks = [...(tpl.blocks || [])].sort((a, b) => a.start.localeCompare(b.start));
 
-    if (cardsRendered === 0) {
-        container.innerHTML += `<div class="empty-state" style="grid-column: 1 / -1;">No checklists for this date yet. Click <strong>+ Quick Check</strong> above, create a pack in <strong>Tasks ➔ 📋 Checklist Packs</strong>, or map a template in <strong>Calendar</strong>.</div>`;
-    }
+            sortedBlocks.forEach(block => {
+                if (!block.checklist || block.checklist.length === 0) return;
+                cardsRendered++;
 
-    if (typeof activeChecklistModalState !== 'undefined' && activeChecklistModalState) {
-        renderBlockChecklistModalContent();
-    }
+                const [startH, startM] = block.start.split(':').map(Number);
+                const [endH, endM] = block.end.split(':').map(Number);
+                const blockStartMins = startH * 60 + startM;
+                let blockEndMins = endH * 60 + endM;
+                if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
+                const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+
+                const cat = appData.categories.find(c => c.id === block.categoryId) || {
+                    id: block.categoryId,
+                    name: 'Category',
+                    color: '#6366f1'
+                };
+
+                const rootEvals = block.checklist
+                    .map(chk => evaluateChecklistTreeNode(chk, {
+                        mode: 'dated',
+                        dateStr: viewDateStr,
+                        parentCounted: true
+                    }))
+                    .filter(ev => !ev.isIgnored);
+                const ignoredEntries = collectIgnoredItemsInTree(block.checklist, viewDateStr);
+
+                const totalLeafCount = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+                const doneLeafCount = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+                const { visibleRoots, hiddenCount, doneFlatDoCount, allCardComplete } = selectVisibleCardRootNodes(rootEvals, MAX_CARD_VISIBLE);
+
+                const box = document.createElement('div');
+                box.className = `checklist-cat-box ${isActive ? 'live' : ''}`;
+                box.style.setProperty('--item-accent', cat.color);
+                if (!isActive) {
+                    box.style.borderColor = `${cat.color}88`;
+                    box.style.backgroundColor = `${cat.color}16`;
+                }
+
+                let bodyHtml = '';
+                if (rootEvals.length === 0 && ignoredEntries.length > 0) {
+                    bodyHtml = `<div class="checklist-ignored-banner">⊘ All items ignored for ${escapeHtml(viewDateStr)}</div>`;
+                } else if (allCardComplete) {
+                    bodyHtml = `<div class="checklist-done-banner">✅ All ${totalLeafCount} checks done!</div>`;
+                } else {
+                    bodyHtml = renderLiveChecklistTreeHtml(visibleRoots, {
+                        layer: 'template',
+                        refA: tpl.id,
+                        refB: block.id,
+                        dateStr: viewDateStr,
+                        scopeKey: `today:tpl:${tpl.id}:${block.id}:${viewDateStr}`,
+                        tplId: tpl.id,
+                        showAddSub: true,
+                        showEdit: true,
+                        showDelete: true
+                    }, 0);
+                }
+                bodyHtml += renderIgnoredItemsStripHtml(ignoredEntries, 'template', tpl.id, block.id, viewDateStr);
+
+                let footerText = `View all & reorder (${totalLeafCount})`;
+                if (hiddenCount > 0 && doneFlatDoCount > 0) {
+                    footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more, ${doneFlatDoCount} done)`;
+                } else if (hiddenCount > 0) {
+                    footerText = `View all ${totalLeafCount} checks (+${hiddenCount} more)`;
+                } else if (doneFlatDoCount > 0) {
+                    footerText = `View all ${totalLeafCount} checks (${doneFlatDoCount} completed)`;
+                }
+
+                const showFooterBtn = hiddenCount > 0 || doneFlatDoCount > 0 || rootEvals.length > 1 || allCardComplete;
+
+                box.innerHTML = `
+                    <div class="checklist-cat-header">
+                        <div style="min-width:0;">
+                            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap; font-weight:800; color:#fff; font-size:0.9rem;">
+                                <span class="color-dot" style="background-color: ${cat.color}"></span>
+                                <span>${escapeHtml(cat.name)}</span>
+                                <span class="checklist-cat-block" style="font-weight:500; color:var(--text-secondary);">• ${escapeHtml(block.label)}</span>
+                                ${isActive ? '<span class="live-pill">● LIVE NOW</span>' : ''}
+                            </div>
+                            <div class="font-mono" style="font-size:0.72rem; color:var(--text-secondary); margin-top:0.2rem;">⏰ ${escapeHtml(block.start)} ➔ ${escapeHtml(block.end)}</div>
+                        </div>
+                        <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')"
+                            title="Open full checklist"
+                            class="font-mono" style="font-size:0.75rem; font-weight:700; color:#fff; background:rgba(0,0,0,0.4); border:1px solid rgba(255,255,255,0.14); padding:0.2rem 0.6rem; border-radius:999px; cursor:pointer; flex-shrink:0;">
+                            ${doneLeafCount}/${totalLeafCount}
+                        </button>
+                    </div>
+                    <div class="stack-sm">
+                        ${bodyHtml}
+                    </div>
+                    ${showFooterBtn ? `
+                        <button type="button" onclick="openBlockChecklistModal('${tpl.id}', '${block.id}')" class="checklist-more-btn">
+                            <span>${escapeHtml(footerText)}</span>
+                            <span>↗</span>
+                        </button>
+                    ` : ''}
+                `;
+                container.appendChild(box);
+            });
+        }
+
+        // Skipped packs restoration strip
+        if (skippedPacks.length > 0) {
+            const skipBar = document.createElement('div');
+            skipBar.className = 'date-chip-list';
+            skipBar.style.gridColumn = '1 / -1';
+            skippedPacks.forEach(p => {
+                const chip = document.createElement('span');
+                chip.className = 'specific-date-chip';
+                chip.innerHTML = `<span>Skipped today: ${escapeHtml(p.name)}</span><button type="button" onclick="unskipPackOnDate('${p.id}', '${viewDateStr}')" title="Undo skip">↩ Undo</button>`;
+                skipBar.appendChild(chip);
+            });
+            container.appendChild(skipBar);
+        }
+
+        if (cardsRendered === 0) {
+            container.innerHTML += `<div class="empty-state" style="grid-column: 1 / -1;">No checklists for this date yet. Click <strong>+ Quick Check</strong> above, create a pack in <strong>Tasks ➔ 📋 Checklist Packs</strong>, or map a template in <strong>Calendar</strong>.</div>`;
+        }
+
+        syncIndeterminateCheckboxes(container);
+
+        if (typeof activeChecklistModalState !== 'undefined' && activeChecklistModalState) {
+            renderBlockChecklistModalContent();
+        }
+    });
 }
 
 function renderBlockChecklistModalContent() {
     if (!activeChecklistModalState) return;
-    const viewDateStr = getEffectiveViewDateStr();
-    const filter = activeChecklistModalState.filter || 'all';
+    return preserveScrollPosition(() => {
+        const viewDateStr = getEffectiveViewDateStr();
+        const filter = activeChecklistModalState.filter || 'all';
 
-    // Mode A: Independent Checklist Pack Modal
-    if (activeChecklistModalState.mode === 'pack') {
-        const packId = activeChecklistModalState.packId;
-        const pack = (appData.checklistPacks || []).find(p => p.id === packId);
-        if (!pack) {
+        // Mode A: Independent Checklist Pack Modal
+        if (activeChecklistModalState.mode === 'pack') {
+            const packId = activeChecklistModalState.packId;
+            const pack = (appData.checklistPacks || []).find(p => p.id === packId);
+            if (!pack) {
+                closeBlockChecklistModal();
+                return;
+            }
+
+            const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
+            const rootEvals = activeRoots
+                .map(chk => evaluateChecklistTreeNode(chk, {
+                    mode: 'dated',
+                    dateStr: viewDateStr,
+                    pack,
+                    parentCounted: true,
+                    inheritedSchedule: pack.schedule
+                }))
+                .filter(ev => !ev.isIgnored);
+            const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
+            const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'pack', packId, '', viewDateStr);
+
+            const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
+            const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
+            const pendingRootsCount = rootEvals.filter(e => !e.isDone || e.isSlipped).length;
+            const doneRootsCount = rootEvals.length - pendingRootsCount;
+
+            document.getElementById('chkModalDot').style.backgroundColor = pack.color || '#10b981';
+            document.getElementById('chkModalTitle').innerText = `📋 ${pack.name}`;
+            document.getElementById('chkModalSub').innerText = `${formatPackScheduleSummary(pack)} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
+            document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
+
+            const livePill = document.getElementById('chkModalLivePill');
+            if (livePill) livePill.classList.add('hidden');
+
+            const allBtn = document.getElementById('chkFilterAllBtn');
+            const pendingBtn = document.getElementById('chkFilterPendingBtn');
+            const doneBtn = document.getElementById('chkFilterDoneBtn');
+
+            allBtn.innerText = `All (${rootEvals.length})`;
+            pendingBtn.innerText = `Pending (${pendingRootsCount})`;
+            doneBtn.innerText = `Done (${doneRootsCount})`;
+
+            allBtn.classList.toggle('active', filter === 'all');
+            pendingBtn.classList.toggle('active', filter === 'pending');
+            doneBtn.classList.toggle('active', filter === 'done');
+
+            const filtered = rootEvals.filter(ev => {
+                if (filter === 'pending') return !ev.isDone || ev.isSlipped;
+                if (filter === 'done') return ev.isDone && !ev.isSlipped;
+                return true;
+            });
+
+            const listEl = document.getElementById('modalChecklistItemsList');
+            if (filtered.length === 0) {
+                const emptyMsg = (rootEvals.length === 0 && ignoredEntries.length > 0)
+                    ? `⊘ All items ignored for ${escapeHtml(viewDateStr)}.`
+                    : filter === 'pending'
+                        ? '🎉 No pending or slipped items in this pack!'
+                        : filter === 'done'
+                            ? 'No items completed yet.'
+                            : 'No active checklist items for this date.';
+                listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>${ignoredStripHtml}`;
+                return;
+            }
+
+            listEl.innerHTML = renderLiveChecklistTreeHtml(filtered, {
+                layer: 'pack',
+                refA: packId,
+                refB: '',
+                dateStr: viewDateStr,
+                scopeKey: `modal:pack:${packId}:${viewDateStr}`,
+                pack,
+                inheritedSchedule: pack.schedule,
+                showAddSub: true,
+                showEdit: true,
+                showDelete: true,
+                sortableRoots: true,
+                modalEditMode: true
+            }, 0) + ignoredStripHtml;
+            syncIndeterminateCheckboxes(listEl);
+            return;
+        }
+
+        // Mode B: Template Block Checklist Modal
+        const { tplId, blockId } = activeChecklistModalState;
+        const tpl = appData.templates.find(t => t.id === tplId);
+        const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
+        if (!block) {
             closeBlockChecklistModal();
             return;
         }
 
-        const activeRoots = getActiveItemsForPackOnDate(pack, viewDateStr);
-        const rootEvals = activeRoots
+        const now = new Date();
+        const todayStr = getLocalDateKey(now);
+        const isViewingToday = (viewDateStr === todayStr);
+        const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+        const [startH, startM] = block.start.split(':').map(Number);
+        const [endH, endM] = block.end.split(':').map(Number);
+        const blockStartMins = startH * 60 + startM;
+        let blockEndMins = endH * 60 + endM;
+        if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
+        const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
+
+        const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
+        const checklist = block.checklist || [];
+
+        const rootEvals = checklist
             .map(chk => evaluateChecklistTreeNode(chk, {
                 mode: 'dated',
                 dateStr: viewDateStr,
-                pack,
-                parentCounted: true,
-                inheritedSchedule: pack.schedule
+                parentCounted: true
             }))
             .filter(ev => !ev.isIgnored);
-        const ignoredEntries = collectIgnoredItemsInTree(activeRoots, viewDateStr);
-        const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'pack', packId, '', viewDateStr);
+        const ignoredEntries = collectIgnoredItemsInTree(checklist, viewDateStr);
+        const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'template', tplId, blockId, viewDateStr);
 
         const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
         const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
         const pendingRootsCount = rootEvals.filter(e => !e.isDone || e.isSlipped).length;
         const doneRootsCount = rootEvals.length - pendingRootsCount;
 
-        document.getElementById('chkModalDot').style.backgroundColor = pack.color || '#10b981';
-        document.getElementById('chkModalTitle').innerText = `📋 ${pack.name}`;
-        document.getElementById('chkModalSub').innerText = `${formatPackScheduleSummary(pack)} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
+        document.getElementById('chkModalDot').style.backgroundColor = cat.color;
+        document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
+        document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
         document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
 
         const livePill = document.getElementById('chkModalLivePill');
-        if (livePill) livePill.classList.add('hidden');
+        if (livePill) livePill.classList.toggle('hidden', !isActive);
 
         const allBtn = document.getElementById('chkFilterAllBtn');
         const pendingBtn = document.getElementById('chkFilterPendingBtn');
@@ -3824,122 +3963,29 @@ function renderBlockChecklistModalContent() {
             const emptyMsg = (rootEvals.length === 0 && ignoredEntries.length > 0)
                 ? `⊘ All items ignored for ${escapeHtml(viewDateStr)}.`
                 : filter === 'pending'
-                    ? '🎉 No pending or slipped items in this pack!'
+                    ? '🎉 No pending or slipped items left in this block!'
                     : filter === 'done'
-                        ? 'No items completed yet.'
-                        : 'No active checklist items for this date.';
+                        ? 'No items checked off yet.'
+                        : 'No checklist items in this block.';
             listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>${ignoredStripHtml}`;
             return;
         }
 
         listEl.innerHTML = renderLiveChecklistTreeHtml(filtered, {
-            layer: 'pack',
-            refA: packId,
-            refB: '',
+            layer: 'template',
+            refA: tplId,
+            refB: blockId,
             dateStr: viewDateStr,
-            scopeKey: `modal:pack:${packId}:${viewDateStr}`,
-            pack,
-            inheritedSchedule: pack.schedule,
+            scopeKey: `modal:tpl:${tplId}:${blockId}:${viewDateStr}`,
+            tplId,
             showAddSub: true,
             showEdit: true,
             showDelete: true,
             sortableRoots: true,
             modalEditMode: true
         }, 0) + ignoredStripHtml;
-        return;
-    }
-
-    // Mode B: Template Block Checklist Modal
-    const { tplId, blockId } = activeChecklistModalState;
-    const tpl = appData.templates.find(t => t.id === tplId);
-    const block = tpl && tpl.blocks ? tpl.blocks.find(b => b.id === blockId) : null;
-    if (!block) {
-        closeBlockChecklistModal();
-        return;
-    }
-
-    const now = new Date();
-    const todayStr = getLocalDateKey(now);
-    const isViewingToday = (viewDateStr === todayStr);
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
-
-    const [startH, startM] = block.start.split(':').map(Number);
-    const [endH, endM] = block.end.split(':').map(Number);
-    const blockStartMins = startH * 60 + startM;
-    let blockEndMins = endH * 60 + endM;
-    if (blockEndMins === 0 && blockStartMins > 0) blockEndMins = 1440;
-    const isActive = isViewingToday && currentMinutes >= blockStartMins && currentMinutes < blockEndMins;
-
-    const cat = appData.categories.find(c => c.id === block.categoryId) || { name: 'Category', color: '#6366f1' };
-    const checklist = block.checklist || [];
-
-    const rootEvals = checklist
-        .map(chk => evaluateChecklistTreeNode(chk, {
-            mode: 'dated',
-            dateStr: viewDateStr,
-            parentCounted: true
-        }))
-        .filter(ev => !ev.isIgnored);
-    const ignoredEntries = collectIgnoredItemsInTree(checklist, viewDateStr);
-    const ignoredStripHtml = renderIgnoredItemsStripHtml(ignoredEntries, 'template', tplId, blockId, viewDateStr);
-
-    const totalLeaves = rootEvals.reduce((s, e) => s + e.totalLeaves, 0);
-    const doneLeaves = rootEvals.reduce((s, e) => s + e.doneLeaves, 0);
-    const pendingRootsCount = rootEvals.filter(e => !e.isDone || e.isSlipped).length;
-    const doneRootsCount = rootEvals.length - pendingRootsCount;
-
-    document.getElementById('chkModalDot').style.backgroundColor = cat.color;
-    document.getElementById('chkModalTitle').innerText = `${cat.name} • ${block.label}`;
-    document.getElementById('chkModalSub').innerText = `⏰ ${block.start} ➔ ${block.end} • ${viewDateStr} • Drag ⋮⋮ to reorder`;
-    document.getElementById('chkModalProgressBadge').innerText = `${doneLeaves} / ${totalLeaves} Done`;
-
-    const livePill = document.getElementById('chkModalLivePill');
-    if (livePill) livePill.classList.toggle('hidden', !isActive);
-
-    const allBtn = document.getElementById('chkFilterAllBtn');
-    const pendingBtn = document.getElementById('chkFilterPendingBtn');
-    const doneBtn = document.getElementById('chkFilterDoneBtn');
-
-    allBtn.innerText = `All (${rootEvals.length})`;
-    pendingBtn.innerText = `Pending (${pendingRootsCount})`;
-    doneBtn.innerText = `Done (${doneRootsCount})`;
-
-    allBtn.classList.toggle('active', filter === 'all');
-    pendingBtn.classList.toggle('active', filter === 'pending');
-    doneBtn.classList.toggle('active', filter === 'done');
-
-    const filtered = rootEvals.filter(ev => {
-        if (filter === 'pending') return !ev.isDone || ev.isSlipped;
-        if (filter === 'done') return ev.isDone && !ev.isSlipped;
-        return true;
+        syncIndeterminateCheckboxes(listEl);
     });
-
-    const listEl = document.getElementById('modalChecklistItemsList');
-    if (filtered.length === 0) {
-        const emptyMsg = (rootEvals.length === 0 && ignoredEntries.length > 0)
-            ? `⊘ All items ignored for ${escapeHtml(viewDateStr)}.`
-            : filter === 'pending'
-                ? '🎉 No pending or slipped items left in this block!'
-                : filter === 'done'
-                    ? 'No items checked off yet.'
-                    : 'No checklist items in this block.';
-        listEl.innerHTML = `<div class="empty-state">${emptyMsg}</div>${ignoredStripHtml}`;
-        return;
-    }
-
-    listEl.innerHTML = renderLiveChecklistTreeHtml(filtered, {
-        layer: 'template',
-        refA: tplId,
-        refB: blockId,
-        dateStr: viewDateStr,
-        scopeKey: `modal:tpl:${tplId}:${blockId}:${viewDateStr}`,
-        tplId,
-        showAddSub: true,
-        showEdit: true,
-        showDelete: true,
-        sortableRoots: true,
-        modalEditMode: true
-    }, 0) + ignoredStripHtml;
 }
 
 // ==========================================================================
@@ -4066,8 +4112,7 @@ function renderLogDetailModalContent() {
             editBtn.innerText = hasUnallocated ? `✏️ Assign Remaining (${formatHours(unallocatedHrs)})` : '✏️ Edit Log & Splits';
             editBtn.onclick = () => {
                 const targetId = t.id;
-                closeLogDetailModal();
-                if (activeDayInspectorDateStr) closeDayInspectorModal();
+                closeAllModalsForNav();
                 editLoggedTask(targetId);
             };
         }

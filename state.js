@@ -1,5 +1,5 @@
 // ==========================================================================
-// STATE MANAGEMENT, STORAGE & CORE MATH ENGINE (V9 — RECURSIVE SUB-CHECKLISTS)
+// STATE MANAGEMENT, STORAGE & CORE MATH ENGINE (V14 — ZERO-JUMP STABILITY)
 // ==========================================================================
 
 function escapeHtml(str) {
@@ -82,6 +82,7 @@ let activeTasksSubtab = localStorage.getItem('timeLedgerTasksSubtab') || 'action
 // Calendar Checklist Directory & Spotlight State (V12)
 let calendarSpotlight = null; // { type: 'pack' | 'adhoc', id: string }
 let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
+
 // ==========================================================================
 // V13: CUSTOMIZABLE PANEL LAYOUT REGISTRY (REORDER & MOVE ACROSS TABS)
 // ==========================================================================
@@ -89,19 +90,19 @@ let calendarDirFilter = 'all'; // 'all' | 'packs' | 'individual'
 let isLayoutMode = false;
 
 const PANEL_REGISTRY = {
-    'panel-today-schedule':      { label: "📅 Today's Planned Schedule",      defaultTab: 'dashboard' },
-    'panel-today-checklists':    { label: "✅ Today's Checklists",            defaultTab: 'dashboard' },
-    'panel-log-form':            { label: '⏱️ Log Time Block',                defaultTab: 'dashboard' },
-    'panel-logged-history':      { label: '📜 Logged History',                defaultTab: 'dashboard' },
-    'panel-tenure':              { label: '⏳ Define Tenure Period',           defaultTab: 'calendar' },
-    'panel-calendar':            { label: '🗓️ Discipline Calendar & Mapper',  defaultTab: 'calendar' },
-    'panel-kpi-metrics':         { label: '🏛️ Tenure KPI Cards (4 Metrics)',  defaultTab: 'calendar' },
-    'panel-category-breakdown':  { label: '📊 Category Breakdown',            defaultTab: 'calendar' },
-    'panel-action-tasks':        { label: '📌 Action Tasks & Deadlines',      defaultTab: 'tasks' },
-    'panel-checklist-packs':     { label: '📋 Checklist Packs',               defaultTab: 'tasks' },
-    'panel-schedule-templates':  { label: '🗓️ Schedule Templates & Blocks',   defaultTab: 'templates' },
-    'panel-category-manager':    { label: '🎨 Manage Categories',             defaultTab: 'templates' },
-    'panel-configured-categories': { label: '🗂️ Configured Categories',       defaultTab: 'templates' }
+    'panel-today-schedule':        { label: "📅 Today's Planned Schedule",      defaultTab: 'dashboard' },
+    'panel-today-checklists':      { label: "✅ Today's Checklists",            defaultTab: 'dashboard' },
+    'panel-log-form':              { label: '⏱️ Log Time Block',                defaultTab: 'dashboard' },
+    'panel-logged-history':        { label: '📜 Logged History',                defaultTab: 'dashboard' },
+    'panel-tenure':                { label: '⏳ Define Tenure Period',           defaultTab: 'calendar' },
+    'panel-calendar':              { label: '🗓️ Discipline Calendar & Mapper',  defaultTab: 'calendar' },
+    'panel-kpi-metrics':           { label: '🏛️ Tenure KPI Cards (4 Metrics)',  defaultTab: 'calendar' },
+    'panel-category-breakdown':    { label: '📊 Category Breakdown',            defaultTab: 'calendar' },
+    'panel-action-tasks':          { label: '📌 Action Tasks & Deadlines',      defaultTab: 'tasks' },
+    'panel-checklist-packs':       { label: '📋 Checklist Packs',               defaultTab: 'tasks' },
+    'panel-schedule-templates':    { label: '🗓️ Schedule Templates & Blocks',   defaultTab: 'templates' },
+    'panel-category-manager':      { label: '🎨 Manage Categories',             defaultTab: 'templates' },
+    'panel-configured-categories': { label: '🗂️ Configured Categories',         defaultTab: 'templates' }
 };
 
 const DEFAULT_PANEL_LAYOUT = {
@@ -177,6 +178,7 @@ function hasAnyScoredDescendantLeaf(item) {
         hasSubItems(child) ? hasAnyScoredDescendantLeaf(child) : (child.countInDiscipline !== false)
     );
 }
+
 function formatShortDateChip(dateStr) {
     if (!dateStr) return '';
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -308,6 +310,7 @@ function getSpotlightMatchForDate(dateStr, spotlightInfo) {
 
     return 'none';
 }
+
 // In-memory expand/collapse overrides for nested checklist trees (key -> boolean)
 const treeExpandState = {};
 const draftTreeExpandState = {};
@@ -895,6 +898,7 @@ function collectActiveLeavesFromTree(items, opts, buildEntry) {
 
     return out;
 }
+
 // Recursively checks/unchecks all active, non-ignored 'do' leaves under a node (Avoid guardrails stay protected)
 function toggleTreeNodeDoState(item, targetChecked, opts = {}) {
     if (!item) return;
@@ -2136,11 +2140,13 @@ async function pullFromCloud(forceOverwrite = false) {
         const cloudTime = cloudData.updatedAt || 0;
         const isLocalFreshInstall = !hasMeaningfulLocalData(appData);
 
-        if (forceOverwrite || isLocalFreshInstall || cloudTime >= localTime) {
+        if (forceOverwrite || isLocalFreshInstall || cloudTime > localTime) {
             ensureChecklistCollections(cloudData);
             appData = cloudData;
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
             if (typeof renderApp === 'function') renderApp();
+            setSyncBadgeState('synced', '☁️ Synced');
+        } else if (cloudTime === localTime) {
             setSyncBadgeState('synced', '☁️ Synced');
         } else {
             await pushToCloud(true);

@@ -2225,14 +2225,21 @@ async function pullFromCloud(forceOverwrite = false) {
             ensureChecklistCollections(cloudData);
             appData = cloudData;
             localStorage.setItem(getActiveStorageKey(), JSON.stringify(appData));
-            if (typeof renderApp === 'function') renderApp();
             setSyncBadgeState('synced', '☁️ Synced');
+            if (typeof renderApp === 'function') {
+                try {
+                    renderApp();
+                } catch (renderErr) {
+                    console.error('renderApp error after cloud pull:', renderErr);
+                }
+            }
         } else if (cloudTime === localTime) {
             setSyncBadgeState('synced', '☁️ Synced');
         } else {
             await pushToCloud(true);
         }
     } catch (err) {
+        console.warn('Cloud pull failed:', err);
         setSyncBadgeState('offline', '⚠️ Offline');
     }
 }

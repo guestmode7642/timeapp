@@ -5601,158 +5601,6 @@ function resetPanelLayout() {
     document.addEventListener('pointerup', finishPanelDrag);
     document.addEventListener('pointercancel', finishPanelDrag);
 })();
-// ==========================================================================
-// DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
-// ==========================================================================
-
-document.getElementById('logCategory').addEventListener('change', function () {
-    populateSubcategorySelect(document.getElementById('logSubcategory'), this.value);
-    const primarySplitSelect = document.getElementById('splitPrimaryCatSelect');
-    const primarySplitSubSelect = document.getElementById('splitPrimarySubSelect');
-    if (primarySplitSelect) {
-        primarySplitSelect.value = this.value;
-        if (primarySplitSubSelect) {
-            populateSubcategorySelect(primarySplitSubSelect, this.value);
-        }
-    }
-});
-
-const logSubSelectEl = document.getElementById('logSubcategory');
-if (logSubSelectEl) {
-    logSubSelectEl.addEventListener('change', function () {
-        const primarySplitSubSelect = document.getElementById('splitPrimarySubSelect');
-        if (primarySplitSubSelect) {
-            primarySplitSubSelect.value = this.value;
-        }
-    });
-}
-
-['logFromTime', 'logToTime'].forEach(inputId => {
-    const el = document.getElementById(inputId);
-    if (!el) return;
-    el.addEventListener('change', function () {
-        if (document.getElementById('enableSplitToggle').checked && typeof window.syncSplitInput === 'function') {
-            document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
-                window.syncSplitInput(inp, idx, 'init');
-            });
-        }
-        updateLogOverlapWarning();
-    });
-    el.addEventListener('input', updateLogOverlapWarning);
-});
-
-const blockCatSelectEl = document.getElementById('blockCategorySelect');
-if (blockCatSelectEl) {
-    blockCatSelectEl.addEventListener('change', function () {
-        populateSubcategorySelect(document.getElementById('blockSubcategorySelect'), this.value);
-        const primarySplitCat = document.getElementById('blockSplitPrimaryCatSelect');
-        const primarySplitSub = document.getElementById('blockSplitPrimarySubSelect');
-        if (primarySplitCat) {
-            primarySplitCat.value = this.value;
-            if (primarySplitSub) {
-                populateSubcategorySelect(primarySplitSub, this.value);
-            }
-        }
-    });
-}
-
-const blockSubSelectEl = document.getElementById('blockSubcategorySelect');
-if (blockSubSelectEl) {
-    blockSubSelectEl.addEventListener('change', function () {
-        const primarySplitSub = document.getElementById('blockSplitPrimarySubSelect');
-        if (primarySplitSub) {
-            primarySplitSub.value = this.value;
-        }
-    });
-}
-
-['blockStartTime', 'blockEndTime'].forEach(inputId => {
-    const el = document.getElementById(inputId);
-    if (el) {
-        el.addEventListener('change', function () {
-            const toggle = document.getElementById('enableBlockSplitToggle');
-            if (toggle && toggle.checked && typeof window.syncBlockSplitInput === 'function') {
-                document.querySelectorAll('#dynamicBlockSplitRows .block-split-pct-input').forEach((inp, idx) => {
-                    window.syncBlockSplitInput(inp, idx, 'init');
-                });
-            }
-        });
-    }
-});
-
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch(err => {
-            console.warn('Service worker registration skipped:', err);
-        });
-    });
-}
-
-// Restore active tab on reload instead of resetting to Today
-const initialTab = resolveInitialTab();
-history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
-
-// Initial local render + immediate cloud sync
-renderCategoryDraftSubcategories();
-renderTaskDraftSubItems();
-resetChecklistPackForm();
-switchTab(initialTab, false, null, true);
-renderApp();
-pullFromCloud();
-
-// Pressing Enter in inline sub-item / quick-check inputs saves that item instead of submitting the parent form
-document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || e.shiftKey) return;
-    const id = e.target && e.target.id;
-    if (!id) return;
-
-    const inlineEnterActions = {
-        taskSubItemTitle: saveDraftTaskSubItem,
-        packItemTitle: saveDraftPackItem,
-        chkItemTitle: saveDraftChecklistItem,
-        subCatNameInput: saveDraftSubcategory,
-        quickCheckTitle: saveQuickCheckItem,
-        quickCheckDesc: saveQuickCheckItem,
-        calIndCheckTitle: assignIndividualCheckToSelectedDates,
-        calIndCheckDesc: assignIndividualCheckToSelectedDates,
-        inspectorQuickCheckTitle: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr),
-        inspectorQuickCheckDesc: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr)
-    };
-
-    if (inlineEnterActions[id]) {
-        e.preventDefault();
-        e.stopPropagation();
-        inlineEnterActions[id]();
-    }
-});
-
-// Auto-pull latest data on tab focus and auto-sync when connection returns
-document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-        pullFromCloud();
-    }
-});
-
-window.addEventListener('online', () => {
-    if (authSession && authSession.token) {
-        pullFromCloud(false);
-    }
-});
-
-// Keep "● LIVE NOW" block & checklist highlights fresh every minute without disrupting scroll or open inputs
-setInterval(() => {
-    if (document.visibilityState !== 'visible') return;
-    const activeEl = document.activeElement;
-    const isTypingInToday = activeEl && activeEl.closest && activeEl.closest('#todayChecklistPanel, #todayBanner');
-    if (isTypingInToday) return;
-
-    if (isPanelCurrentlyVisible('panel-today-schedule')) {
-        renderTodayBanner();
-    }
-    if (isPanelCurrentlyVisible('panel-today-checklists')) {
-        renderTodayChecklists();
-    }
-}, 60000);
 
 // ==========================================================================
 // V16: IN-APP CONFIRM MODAL (ZERO NATIVE BROWSER DIALOGS)
@@ -6182,6 +6030,157 @@ function exportLogsToCsv() {
     showQuickToast(`📊 Exported ${tasks.length} log(s) to CSV`);
 }
 
-// Initialize Persistent Live Stopwatch UI on load
+// ==========================================================================
+// DOM LISTENERS & APP BOOTSTRAP (WITH TAB PERSISTENCE ON REFRESH)
+// ==========================================================================
+
+document.getElementById('logCategory').addEventListener('change', function () {
+    populateSubcategorySelect(document.getElementById('logSubcategory'), this.value);
+    const primarySplitSelect = document.getElementById('splitPrimaryCatSelect');
+    const primarySplitSubSelect = document.getElementById('splitPrimarySubSelect');
+    if (primarySplitSelect) {
+        primarySplitSelect.value = this.value;
+        if (primarySplitSubSelect) {
+            populateSubcategorySelect(primarySplitSubSelect, this.value);
+        }
+    }
+});
+
+const logSubSelectEl = document.getElementById('logSubcategory');
+if (logSubSelectEl) {
+    logSubSelectEl.addEventListener('change', function () {
+        const primarySplitSubSelect = document.getElementById('splitPrimarySubSelect');
+        if (primarySplitSubSelect) {
+            primarySplitSubSelect.value = this.value;
+        }
+    });
+}
+
+['logFromTime', 'logToTime'].forEach(inputId => {
+    const el = document.getElementById(inputId);
+    if (!el) return;
+    el.addEventListener('change', function () {
+        if (document.getElementById('enableSplitToggle').checked && typeof window.syncSplitInput === 'function') {
+            document.querySelectorAll('#dynamicSplitRows .split-pct-input').forEach((inp, idx) => {
+                window.syncSplitInput(inp, idx, 'init');
+            });
+        }
+        updateLogOverlapWarning();
+    });
+    el.addEventListener('input', updateLogOverlapWarning);
+});
+
+const blockCatSelectEl = document.getElementById('blockCategorySelect');
+if (blockCatSelectEl) {
+    blockCatSelectEl.addEventListener('change', function () {
+        populateSubcategorySelect(document.getElementById('blockSubcategorySelect'), this.value);
+        const primarySplitCat = document.getElementById('blockSplitPrimaryCatSelect');
+        const primarySplitSub = document.getElementById('blockSplitPrimarySubSelect');
+        if (primarySplitCat) {
+            primarySplitCat.value = this.value;
+            if (primarySplitSub) {
+                populateSubcategorySelect(primarySplitSub, this.value);
+            }
+        }
+    });
+}
+
+const blockSubSelectEl = document.getElementById('blockSubcategorySelect');
+if (blockSubSelectEl) {
+    blockSubSelectEl.addEventListener('change', function () {
+        const primarySplitSub = document.getElementById('blockSplitPrimarySubSelect');
+        if (primarySplitSub) {
+            primarySplitSub.value = this.value;
+        }
+    });
+}
+
+['blockStartTime', 'blockEndTime'].forEach(inputId => {
+    const el = document.getElementById(inputId);
+    if (el) {
+        el.addEventListener('change', function () {
+            const toggle = document.getElementById('enableBlockSplitToggle');
+            if (toggle && toggle.checked && typeof window.syncBlockSplitInput === 'function') {
+                document.querySelectorAll('#dynamicBlockSplitRows .block-split-pct-input').forEach((inp, idx) => {
+                    window.syncBlockSplitInput(inp, idx, 'init');
+                });
+            }
+        });
+    }
+});
+
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(err => {
+            console.warn('Service worker registration skipped:', err);
+        });
+    });
+}
+
+// Restore active tab on reload instead of resetting to Today
+const initialTab = resolveInitialTab();
+history.replaceState({ tab: initialTab, modal: null }, '', `#${initialTab}`);
+
+// Initial local render + immediate cloud sync
+renderCategoryDraftSubcategories();
+renderTaskDraftSubItems();
+resetChecklistPackForm();
+switchTab(initialTab, false, null, true);
+renderApp();
 renderStopwatchUI();
 ensureStopwatchTicker();
+pullFromCloud();
+
+// Pressing Enter in inline sub-item / quick-check inputs saves that item instead of submitting the parent form
+document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    const id = e.target && e.target.id;
+    if (!id) return;
+
+    const inlineEnterActions = {
+        taskSubItemTitle: saveDraftTaskSubItem,
+        packItemTitle: saveDraftPackItem,
+        chkItemTitle: saveDraftChecklistItem,
+        subCatNameInput: saveDraftSubcategory,
+        quickCheckTitle: saveQuickCheckItem,
+        quickCheckDesc: saveQuickCheckItem,
+        calIndCheckTitle: assignIndividualCheckToSelectedDates,
+        calIndCheckDesc: assignIndividualCheckToSelectedDates,
+        inspectorQuickCheckTitle: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr),
+        inspectorQuickCheckDesc: () => activeDayInspectorDateStr && saveInspectorQuickCheckItem(activeDayInspectorDateStr)
+    };
+
+    if (inlineEnterActions[id]) {
+        e.preventDefault();
+        e.stopPropagation();
+        inlineEnterActions[id]();
+    }
+});
+
+// Auto-pull latest data on tab focus and auto-sync when connection returns
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        pullFromCloud();
+    }
+});
+
+window.addEventListener('online', () => {
+    if (authSession && authSession.token) {
+        pullFromCloud(false);
+    }
+});
+
+// Keep "● LIVE NOW" block & checklist highlights fresh every minute without disrupting scroll or open inputs
+setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    const activeEl = document.activeElement;
+    const isTypingInToday = activeEl && activeEl.closest && activeEl.closest('#todayChecklistPanel, #todayBanner');
+    if (isTypingInToday) return;
+
+    if (isPanelCurrentlyVisible('panel-today-schedule')) {
+        renderTodayBanner();
+    }
+    if (isPanelCurrentlyVisible('panel-today-checklists')) {
+        renderTodayChecklists();
+    }
+}, 60000);
